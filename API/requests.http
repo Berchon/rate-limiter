@@ -1,6 +1,18 @@
 @baseUrl = http://localhost:8080
 @apiKey = <replace-with-generated-token>
 
+### 0. Embedded Visual Playground (HTML)
+GET {{baseUrl}}/
+Accept: text/html
+
+### 0b. Embedded Visual Playground Alias
+GET {{baseUrl}}/playground
+Accept: text/html
+
+### 0c. Embedded Playground Runtime Config (non-secret parameters)
+GET {{baseUrl}}/playground/config
+Accept: application/json
+
 ### 1. Health Check (always 200 OK)
 GET {{baseUrl}}/health
 Accept: application/json
