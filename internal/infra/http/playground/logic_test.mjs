@@ -1,0 +1,182 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+
+import {
+  MAX_TIMEOUT_MS,
+  buildCurlCommand,
+  classifyHttpStatus,
+  computeQuotaUsage,
+  computeTimerHop,
+  escapePosixSingleQuoted,
+  resolveActiveBucketKey,
+  resolveEffectiveBucket,
+  resolvePolicyBanner,
+  resolveTokenMeta,
+  summarizeStream
+} from "./assets/js/logic.js";
+
+test("buildCurlCommand uses dynamic origin or relative path without localhost hardcoding", () => {
+  assert.equal(
+    buildCurlCommand({ origin: "https://rate-limiter.onrender.com", toggleOn: false, token: "" }),
+    "curl -i https://rate-limiter.onrender.com/protected"
+  );
+
+  assert.equal(
+    buildCurlCommand({ origin: "", toggleOn: false, token: "" }),
+    "curl -i /protected"
+  );
+
+  assert.equal(
+    buildCurlCommand({ origin: "https://api.example.com", toggleOn: true, token: "" }),
+    "curl -i -H 'API_KEY: <paste-or-generate-token>' https://api.example.com/protected"
+  );
+
+  assert.equal(
+    buildCurlCommand({ origin: "https://api.example.com", toggleOn: true, token: "abc'$(rm -rf /)" }),
+    "curl -i -H 'API_KEY: abc'\\''$(rm -rf /)' https://api.example.com/protected"
+  );
+
+  assert.equal(escapePosixSingleQuoted("a'b'c"), "a'\\''b'\\''c");
+});
+
+test("resolvePolicyBanner covers IP, token override, empty token, disabled flag, and expired token", () => {
+  const ipState = resolvePolicyBanner({
+    toggleOn: false,
+    token: "tok-1",
+    tokenLimitingEnabled: true,
+    isKnownExpired: false
+  });
+  assert.equal(ipState.bannerClass, "policy-banner policy-ip");
+  assert.equal(ipState.title, "IP Policy Active");
+
+  const tokenState = resolvePolicyBanner({
+    toggleOn: true,
+    token: "tok-1",
+    tokenLimitingEnabled: true,
+    isKnownExpired: false
+  });
+  assert.equal(tokenState.bannerClass, "policy-banner policy-token");
+  assert.equal(tokenState.title, "API_KEY Override Active");
+
+  const emptyState = resolvePolicyBanner({
+    toggleOn: true,
+    token: "   ",
+    tokenLimitingEnabled: true,
+    isKnownExpired: false
+  });
+  assert.equal(emptyState.bannerClass, "policy-banner policy-warn");
+  assert.match(emptyState.title, /No Token Provided/);
+
+  const disabledState = resolvePolicyBanner({
+    toggleOn: true,
+    token: "tok-1",
+    tokenLimitingEnabled: false,
+    isKnownExpired: false
+  });
+  assert.equal(disabledState.bannerClass, "policy-banner policy-warn");
+  assert.match(disabledState.title, /Token Limiting Disabled/);
+
+  const expiredState = resolvePolicyBanner({
+    toggleOn: true,
+    token: "tok-1",
+    tokenLimitingEnabled: true,
+    isKnownExpired: true
+  });
+  assert.equal(expiredState.bannerClass, "policy-banner policy-warn");
+  assert.match(expiredState.title, /Expired/);
+});
+
+test("resolveTokenMeta reflects empty, custom, active, and expired tokens", () => {
+  assert.equal(resolveTokenMeta({ token: "", knownToken: null, nowMs: 1000 }).colorVar, "var(--text-secondary)");
+  assert.match(resolveTokenMeta({ token: "custom-key", knownToken: null, nowMs: 1000 }).text, /Custom token/);
+
+  const known = {
+    maxRequests: 5,
+    timeWindow: 10,
+    blockedDuration: 15,
+    expiresAt: "2026-11-28T20:00:00Z",
+    expiresAtMs: 5000
+  };
+  const active = resolveTokenMeta({ token: "tok-1", knownToken: known, nowMs: 2000 });
+  assert.equal(active.colorVar, "var(--ok)");
+  assert.match(active.text, /5 req \/ 10s/);
+
+  const expired = resolveTokenMeta({ token: "tok-1", knownToken: known, nowMs: 5000 });
+  assert.equal(expired.colorVar, "var(--warn)");
+  assert.match(expired.text, /Token TTL expired/);
+});
+
+test("resolveActiveBucketKey and resolveEffectiveBucket isolate IP vs Token and detect server fallback", () => {
+  const known = { maxRequests: 5, expiresAtMs: 5000 };
+
+  assert.equal(
+    resolveActiveBucketKey({ toggleOn: true, token: "abc", tokenLimitingEnabled: true, knownToken: known, nowMs: 1000 }),
+    "token:abc"
+  );
+  assert.equal(
+    resolveActiveBucketKey({ toggleOn: true, token: "abc", tokenLimitingEnabled: true, knownToken: known, nowMs: 6000 }),
+    "ip"
+  );
+  assert.equal(
+    resolveActiveBucketKey({ toggleOn: false, token: "abc", tokenLimitingEnabled: true, knownToken: known, nowMs: 1000 }),
+    "ip"
+  );
+
+  assert.deepEqual(
+    resolveEffectiveBucket({ bucketKey: "token:abc", knownToken: known, ipMaxConfigured: 2, limitHeader: 2 }),
+    { bucket: "ip", expiredOnServer: true }
+  );
+  assert.deepEqual(
+    resolveEffectiveBucket({ bucketKey: "token:abc", knownToken: known, ipMaxConfigured: 2, limitHeader: 5 }),
+    { bucket: "token:abc", expiredOnServer: false }
+  );
+});
+
+test("computeQuotaUsage calculates percentage, color thresholds, and guards missing headers", () => {
+  assert.equal(computeQuotaUsage(null, null).valid, false);
+  assert.equal(computeQuotaUsage("5", null).valid, false);
+  assert.equal(computeQuotaUsage("0", "0").valid, false);
+
+  const ok = computeQuotaUsage("5", "3");
+  assert.equal(ok.valid, true);
+  assert.equal(ok.used, 2);
+  assert.equal(ok.pct, 40);
+  assert.equal(ok.colorVar, "var(--ok)");
+
+  const warn = computeQuotaUsage("5", "2");
+  assert.equal(warn.pct, 60);
+  assert.equal(warn.colorVar, "var(--warn)");
+
+  const err = computeQuotaUsage("5", "0");
+  assert.equal(err.pct, 100);
+  assert.equal(err.colorVar, "var(--err)");
+});
+
+test("computeTimerHop caps 32-bit overflow delays", () => {
+  assert.equal(computeTimerHop(-100), 0);
+  assert.equal(computeTimerHop(0), 0);
+  assert.equal(computeTimerHop(1000), 1050);
+  assert.equal(computeTimerHop(30 * 24 * 60 * 60 * 1000), MAX_TIMEOUT_MS);
+});
+
+test("classifyHttpStatus and summarizeStream count and filter entries accurately", () => {
+  assert.equal(classifyHttpStatus(200), "200");
+  assert.equal(classifyHttpStatus(429), "429");
+  assert.equal(classifyHttpStatus(503), "err");
+  assert.equal(classifyHttpStatus(0), "err");
+
+  const entries = [
+    { status: 200, bucket: "200" },
+    { status: 429, bucket: "429" },
+    { status: 200, bucket: "200" },
+    { status: 503, bucket: "err" }
+  ];
+
+  const all = summarizeStream(entries, "all");
+  assert.deepEqual(all.counts, { all: 4, ok: 2, blocked: 1, err: 1 });
+  assert.equal(all.visible.length, 4);
+
+  const only429 = summarizeStream(entries, "429");
+  assert.equal(only429.visible.length, 1);
+  assert.equal(only429.visible[0].status, 429);
+});

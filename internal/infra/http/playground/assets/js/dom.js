@@ -1,0 +1,130 @@
+export function queryElements() {
+  return {
+    healthBadge: document.getElementById("health-badge"),
+    healthText: document.getElementById("health-text"),
+    btnHealth: document.getElementById("btn-health"),
+    cfgStorage: document.getElementById("cfg-storage"),
+    cfgAlgorithm: document.getElementById("cfg-algorithm"),
+    cfgFailPolicy: document.getElementById("cfg-fail-policy"),
+    cfgIpLimit: document.getElementById("cfg-ip-limit"),
+    cfgTokenLimiting: document.getElementById("cfg-token-limiting"),
+    policyBanner: document.getElementById("policy-banner"),
+    policyTitle: document.getElementById("policy-title"),
+    policyDesc: document.getElementById("policy-desc"),
+    presetChips: document.querySelectorAll(".preset-chip"),
+    tokenForm: document.getElementById("token-form"),
+    inputWindow: document.getElementById("input-window"),
+    inputMax: document.getElementById("input-max"),
+    inputBlocked: document.getElementById("input-blocked"),
+    inputTtl: document.getElementById("input-ttl"),
+    btnCreateToken: document.getElementById("btn-create-token"),
+    toggleApiKey: document.getElementById("toggle-api-key"),
+    inputToken: document.getElementById("input-token"),
+    btnCopyToken: document.getElementById("btn-copy-token"),
+    tokenMeta: document.getElementById("token-meta"),
+    btnSingle: document.getElementById("btn-single"),
+    modeSeq: document.getElementById("mode-seq"),
+    modeConc: document.getElementById("mode-conc"),
+    inputBurst: document.getElementById("input-burst"),
+    btnBurst: document.getElementById("btn-burst"),
+    curlPreview: document.getElementById("curl-preview"),
+    btnCopyCurl: document.getElementById("btn-copy-curl"),
+    quotaSummary: document.getElementById("quota-summary"),
+    quotaPct: document.getElementById("quota-pct"),
+    retryCountdown: document.getElementById("retry-countdown"),
+    quotaBar: document.getElementById("quota-bar"),
+    ttlBar: document.getElementById("ttl-bar"),
+    statStatus: document.getElementById("stat-status"),
+    statLatency: document.getElementById("stat-latency"),
+    statLimit: document.getElementById("stat-limit"),
+    statRemaining: document.getElementById("stat-remaining"),
+    statReset: document.getElementById("stat-reset"),
+    statRetry: document.getElementById("stat-retry"),
+    filterTabs: document.querySelectorAll(".filter-tab"),
+    countAll: document.getElementById("count-all"),
+    count200: document.getElementById("count-200"),
+    count429: document.getElementById("count-429"),
+    countErr: document.getElementById("count-err"),
+    requestLog: document.getElementById("request-log"),
+    btnClearLog: document.getElementById("btn-clear-log")
+  };
+}
+
+export function setClampedText(node, text) {
+  node.textContent = text;
+  node.title = text;
+}
+
+export async function copyWithFeedback(button, text) {
+  if (!text) return;
+
+  const previousLabel = button.textContent;
+  try {
+    if (!navigator.clipboard || typeof navigator.clipboard.writeText !== "function") {
+      throw new Error("clipboard unavailable");
+    }
+    await navigator.clipboard.writeText(text);
+    button.textContent = "Copied!";
+  } catch {
+    button.textContent = "Copy failed";
+  }
+
+  setTimeout(() => {
+    button.textContent = previousLabel;
+  }, 1100);
+}
+
+export function buildEmptyState(message, hint) {
+  const wrap = document.createElement("div");
+  wrap.className = "empty-state";
+
+  const heading = document.createElement("p");
+  heading.textContent = message;
+
+  const subtitle = document.createElement("span");
+  subtitle.textContent = hint;
+
+  wrap.appendChild(heading);
+  wrap.appendChild(subtitle);
+  return wrap;
+}
+
+export function buildStreamRow(item) {
+  const row = document.createElement("div");
+  row.className = "stream-row tabular";
+
+  const top = document.createElement("div");
+  top.className = "stream-row-top";
+
+  const left = document.createElement("span");
+  left.className = "stream-row-left";
+
+  const badge = document.createElement("span");
+  const kind = item.status === 200 ? "ok" : item.status === 429 ? "err" : "warn";
+  badge.className = `badge badge-${kind}`;
+  badge.textContent = item.status > 0 ? `HTTP ${item.status}` : "NET ERR";
+
+  const modeTag = document.createElement("span");
+  modeTag.className = "mode-tag";
+  modeTag.textContent = item.mode;
+
+  left.appendChild(badge);
+  left.appendChild(modeTag);
+  left.appendChild(document.createTextNode(`${item.time} · ${item.latencyMs}ms`));
+
+  const right = document.createElement("span");
+  right.className = "stream-row-right";
+  const retryPart = item.retryAfter ? ` · Retry ${item.retryAfter}s` : "";
+  right.textContent = `Rem ${item.remaining ?? "—"}/${item.limit ?? "—"} · Reset ${item.reset ?? "—"}s${retryPart}`;
+
+  top.appendChild(left);
+  top.appendChild(right);
+
+  const body = document.createElement("div");
+  body.className = "stream-row-body";
+  body.textContent = item.bodyText;
+
+  row.appendChild(top);
+  row.appendChild(body);
+  return row;
+}
