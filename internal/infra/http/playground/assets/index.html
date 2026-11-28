@@ -1,0 +1,261 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Rate Limiter Playground</title>
+  <link rel="stylesheet" href="/assets/css/theme.css">
+  <link rel="stylesheet" href="/assets/css/layout.css">
+  <link rel="stylesheet" href="/assets/css/components.css">
+  <link rel="stylesheet" href="/assets/css/telemetry.css">
+</head>
+<body>
+  <div class="container">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-icon" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+            <polyline points="9 12 11 14 15 10"/>
+          </svg>
+        </div>
+        <div>
+          <h1>Rate Limiter Playground</h1>
+          <p class="subtitle">Interactive HTTP Rate Limiting, Token Precedence &amp; Real-Time Quota Inspector</p>
+        </div>
+      </div>
+
+      <div class="health-capsule">
+        <span id="health-badge" class="status-pill status-neutral">
+          <span class="status-dot"></span>
+          <span id="health-text">Checking...</span>
+        </span>
+        <button id="btn-health" class="btn btn-ghost btn-sm" type="button" title="Check /health">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="23 4 23 10 17 10"/>
+            <polyline points="1 20 1 14 7 14"/>
+            <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/>
+          </svg>
+          <span>Refresh</span>
+        </button>
+      </div>
+    </header>
+
+    <section class="runtime-strip" aria-label="Runtime Configuration">
+      <div class="runtime-chip">
+        <span class="chip-label">Storage Backend</span>
+        <span id="cfg-storage" class="chip-value tabular">—</span>
+      </div>
+      <div class="runtime-chip">
+        <span class="chip-label">Algorithm</span>
+        <span id="cfg-algorithm" class="chip-value tabular">—</span>
+      </div>
+      <div class="runtime-chip">
+        <span class="chip-label">Failure Policy</span>
+        <span id="cfg-fail-policy" class="chip-value tabular">—</span>
+      </div>
+      <div class="runtime-chip">
+        <span class="chip-label">IP Rate Limit</span>
+        <span id="cfg-ip-limit" class="chip-value tabular">—</span>
+      </div>
+      <div class="runtime-chip">
+        <span class="chip-label">Token Limiting</span>
+        <span id="cfg-token-limiting" class="chip-value tabular">—</span>
+      </div>
+    </section>
+
+    <main class="workspace-grid">
+      <section class="pane pane-left">
+        <div id="policy-banner" class="policy-banner policy-ip" role="status" aria-live="polite">
+          <span class="policy-dot"></span>
+          <div class="policy-copy">
+            <strong id="policy-title">IP Policy Active</strong>
+            <span id="policy-desc" title="Requests use client IP limits when no active API_KEY is attached.">Requests use client IP limits when no active API_KEY is attached.</span>
+          </div>
+        </div>
+
+        <article class="card">
+          <div class="card-header">
+            <div class="card-title-group">
+              <span class="step-tag">01</span>
+              <h2>API Key Studio</h2>
+            </div>
+            <span class="endpoint-badge"><span class="method-post">POST</span> /api-key</span>
+          </div>
+
+          <div class="presets-bar" aria-label="Token presets">
+            <span class="presets-label">Presets:</span>
+            <button class="preset-chip" type="button" data-window="10" data-max="2" data-blocked="15" data-ttl="120">Strict (2 / 10s)</button>
+            <button class="preset-chip preset-active" type="button" data-window="10" data-max="5" data-blocked="15" data-ttl="120">Standard (5 / 10s)</button>
+            <button class="preset-chip" type="button" data-window="20" data-max="15" data-blocked="10" data-ttl="300">Burst (15 / 20s)</button>
+          </div>
+
+          <form id="token-form" class="form-grid">
+            <label class="field">
+              <span class="field-label">Time Window (s)</span>
+              <input id="input-window" class="tabular" type="number" min="1" value="10" required>
+            </label>
+            <label class="field">
+              <span class="field-label">Max Requests</span>
+              <input id="input-max" class="tabular" type="number" min="1" value="5" required>
+            </label>
+            <label class="field">
+              <span class="field-label">Blocked Duration (s)</span>
+              <input id="input-blocked" class="tabular" type="number" min="1" value="15" required>
+            </label>
+            <label class="field">
+              <span class="field-label">Token TTL (s, 0 = default)</span>
+              <input id="input-ttl" class="tabular" type="number" min="0" value="120" required>
+            </label>
+            <div class="full-width">
+              <button id="btn-create-token" class="btn btn-primary btn-block" type="submit">Generate API Key</button>
+            </div>
+          </form>
+
+          <div class="token-drawer">
+            <div class="token-toolbar">
+              <label class="switch-control">
+                <input id="toggle-api-key" type="checkbox">
+                <span class="switch-track"><span class="switch-thumb"></span></span>
+                <span class="switch-label">Attach <code>API_KEY</code> header</span>
+              </label>
+              <button id="btn-copy-token" class="btn btn-ghost btn-sm" type="button" disabled>Copy Token</button>
+            </div>
+            <input id="input-token" class="mono-input" type="text" placeholder="Generate a token above or paste a custom/invalid key..." autocomplete="off" spellcheck="false">
+            <p id="token-meta" class="helper-text" title="Toggle on with a valid token to override IP rate limits.">Toggle on with a valid token to override IP rate limits.</p>
+          </div>
+        </article>
+
+        <article class="card">
+          <div class="card-header">
+            <div class="card-title-group">
+              <span class="step-tag">02</span>
+              <h2>Traffic Simulator</h2>
+            </div>
+            <span class="endpoint-badge"><span class="method-get">GET</span> /protected</span>
+          </div>
+
+          <div class="simulator-actions">
+            <button id="btn-single" class="btn btn-primary btn-send" type="button">
+              <span>Send Request</span>
+              <kbd class="kbd-hint">Ctrl+↵</kbd>
+            </button>
+
+            <div class="burst-controls">
+              <div class="segmented" role="group" aria-label="Burst execution mode">
+                <button id="mode-seq" class="seg-btn seg-active" type="button" data-mode="sequential">Sequential</button>
+                <button id="mode-conc" class="seg-btn" type="button" data-mode="concurrent">Concurrent</button>
+              </div>
+              <label class="burst-count-wrap" aria-label="Burst request count">
+                <span class="burst-x">×</span>
+                <input id="input-burst" class="tabular" type="number" min="1" max="50" value="6">
+              </label>
+              <button id="btn-burst" class="btn btn-accent" type="button">Fire Burst</button>
+            </div>
+          </div>
+
+          <div class="curl-box">
+            <div class="curl-header">
+              <span class="curl-title">Live cURL Equivalent</span>
+              <button id="btn-copy-curl" class="btn btn-ghost btn-xs" type="button">Copy cURL</button>
+            </div>
+            <pre id="curl-preview" class="curl-code" title="curl -i /protected">curl -i /protected</pre>
+          </div>
+        </article>
+      </section>
+
+      <section class="pane pane-right">
+        <article class="card">
+          <div class="card-header">
+            <div class="card-title-group">
+              <span class="step-tag">03</span>
+              <h2>Quota Thermometer &amp; Headers</h2>
+            </div>
+            <span id="retry-countdown" class="ttl-pill tabular">Idle</span>
+          </div>
+
+          <div class="thermometer-panel">
+            <div class="thermo-head">
+              <span id="quota-summary" class="thermo-summary tabular">No requests sent yet</span>
+              <span id="quota-pct" class="thermo-pct tabular">0%</span>
+            </div>
+
+            <div class="thermo-track" aria-label="Quota usage percentage">
+              <div id="quota-bar" class="thermo-fill" style="width: 0%;"></div>
+              <span class="tick tick-25"></span>
+              <span class="tick tick-50"></span>
+              <span class="tick tick-75"></span>
+            </div>
+
+            <div class="ttl-track-wrap">
+              <div class="ttl-track" aria-label="Window TTL countdown">
+                <div id="ttl-bar" class="ttl-fill" style="width: 0%;"></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="metrics-grid">
+            <div class="metric-tile">
+              <span class="metric-label">Last Status</span>
+              <span id="stat-status" class="metric-value tabular">—</span>
+            </div>
+            <div class="metric-tile">
+              <span class="metric-label">Latency</span>
+              <span id="stat-latency" class="metric-value tabular">—</span>
+            </div>
+            <div class="metric-tile">
+              <span class="metric-label">X-RateLimit-Limit</span>
+              <span id="stat-limit" class="metric-value tabular">—</span>
+            </div>
+            <div class="metric-tile">
+              <span class="metric-label">X-RateLimit-Remaining</span>
+              <span id="stat-remaining" class="metric-value tabular">—</span>
+            </div>
+            <div class="metric-tile">
+              <span class="metric-label">X-RateLimit-Reset</span>
+              <span id="stat-reset" class="metric-value tabular">—</span>
+            </div>
+            <div class="metric-tile">
+              <span class="metric-label">Retry-After</span>
+              <span id="stat-retry" class="metric-value tabular">—</span>
+            </div>
+          </div>
+        </article>
+
+        <article class="card stream-card">
+          <div class="stream-header">
+            <div class="card-title-group">
+              <span class="step-tag">04</span>
+              <h2>Live Request Stream</h2>
+            </div>
+            <button id="btn-clear-log" class="btn btn-ghost btn-sm" type="button">Clear</button>
+          </div>
+
+          <div class="filter-bar" role="tablist" aria-label="Filter request stream">
+            <button class="filter-tab filter-active tabular" type="button" data-filter="all">
+              All <span id="count-all" class="filter-count">0</span>
+            </button>
+            <button class="filter-tab tabular" type="button" data-filter="200">
+              200 OK <span id="count-200" class="filter-count">0</span>
+            </button>
+            <button class="filter-tab tabular" type="button" data-filter="429">
+              429 Blocked <span id="count-429" class="filter-count">0</span>
+            </button>
+            <button class="filter-tab tabular" type="button" data-filter="err">
+              5xx / Err <span id="count-err" class="filter-count">0</span>
+            </button>
+          </div>
+
+          <div id="request-log" class="stream-list">
+            <div class="empty-state">
+              <p>No traffic recorded yet.</p>
+              <span>Press <strong>Send Request</strong> or <strong>Ctrl + Enter</strong> to inspect live rate-limit headers.</span>
+            </div>
+          </div>
+        </article>
+      </section>
+    </main>
+  </div>
+  <script type="module" src="/assets/js/main.js"></script>
+</body>
+</html>

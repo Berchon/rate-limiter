@@ -58,6 +58,7 @@ func TestBuildDependencies(t *testing.T) {
 		assert.NotNil(t, deps.GetHealthHandler)
 		assert.NotNil(t, deps.GetPingHandler)
 		assert.NotNil(t, deps.CreateAPIKeyHandler)
+		assert.NotNil(t, deps.PlaygroundHandler)
 		assert.NotNil(t, deps.RateLimitMiddleware)
 		assert.NoError(t, deps.Close())
 

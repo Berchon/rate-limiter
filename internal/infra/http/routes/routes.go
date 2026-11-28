@@ -15,6 +15,13 @@ func RegisterRoutes(router *chi.Mux, deps *di.Dependencies) *chi.Mux {
 		router = chi.NewRouter()
 	}
 
+	if deps.PlaygroundHandler != nil {
+		router.Get("/", deps.PlaygroundHandler.Handle)
+		router.Get("/playground", deps.PlaygroundHandler.Handle)
+		router.Get("/playground/config", deps.PlaygroundHandler.Handle)
+		router.Get("/assets/*", deps.PlaygroundHandler.Handle)
+	}
+
 	router.Get("/ping", deps.GetPingHandler.Handle)
 	router.Get("/health", deps.GetHealthHandler.Handle)
 	router.Post("/api-key", deps.CreateAPIKeyHandler.Handle)
