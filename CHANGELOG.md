@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-11-28
+
 ### Added
 - Embedded interactive visual playground (`embed.FS` in `internal/infra/http/playground` served by `PlaygroundHandler` on `GET /`, `GET /playground`, `GET /playground/config`, and `GET /assets/*`) displaying non-secret runtime settings, 1-click API key presets, live `curl` preview, single/burst simulator, synchronized quota/TTL thermometer, and filterable request stream.
 - Configurable `RATE_LIMIT_ALGORITHM` environment variable (`fixed_window` by default, supporting `sliding_window`) documented in `.env.example` and `docker-compose.yml`, wired through `internal/infra/di` into both Redis and in-memory backends.
