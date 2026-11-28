@@ -160,4 +160,19 @@ func TestRegisterRoutes(t *testing.T) {
 
 		assert.Equal(t, http.StatusOK, fw.statusCode)
 	})
+
+	t.Run("serves playground routes without consuming rate-limit quota", func(t *testing.T) {
+		deps := newTestDependencies(t, 1)
+		router := RegisterRoutes(nil, deps)
+
+		for _, p := range []string{"/", "/playground", "/playground/config", "/assets/css/theme.css", "/assets/js/main.js"} {
+			req := httptest.NewRequest(http.MethodGet, p, nil)
+			req.RemoteAddr = "192.0.2.30:12345"
+			rec := httptest.NewRecorder()
+			router.ServeHTTP(rec, req)
+
+			assert.Equal(t, http.StatusOK, rec.Code, "path %s", p)
+			assert.Empty(t, rec.Header().Get("X-RateLimit-Limit"), "path %s should bypass rate limiter", p)
+		}
+	})
 }

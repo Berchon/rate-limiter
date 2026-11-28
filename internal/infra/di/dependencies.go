@@ -26,6 +26,7 @@ type Dependencies struct {
 	GetHealthHandler    handler.GetHealthHandler
 	GetPingHandler      handler.GetPingHandler
 	CreateAPIKeyHandler handler.CreateAPIKeyHandler
+	PlaygroundHandler   handler.PlaygroundHandler
 	RateLimitMiddleware middleware.RateLimitMiddleware
 
 	closer io.Closer
@@ -40,14 +41,19 @@ func BuildDependencies(cfg *config.Config, logger *slog.Logger) (*Dependencies, 
 		return nil, errors.New("config cannot be nil")
 	}
 
-	store, closer, err := buildStore(context.Background(), cfg, logger)
+	alg, err := resolveAlgorithm(cfg.RateLimitAlgorithm)
+	if err != nil {
+		return nil, err
+	}
+
+	store, closer, err := buildStore(context.Background(), cfg, alg, logger)
 	if err != nil {
 		return nil, err
 	}
 
 	rateLimiterUC := buildRateLimiterUseCase(store, cfg, logger)
 
-	return wireHTTPDependencies(rateLimiterUC, cfg.FailOpen, closer, logger), nil
+	return wireHTTPDependencies(rateLimiterUC, cfg, alg, closer, logger), nil
 }
 
 // Close releases external resources owned by the dependency container, such as the Redis client.
@@ -84,22 +90,27 @@ func buildRateLimiterUseCase(store service.LimiterStore, cfg *config.Config, log
 	)
 }
 
-func wireHTTPDependencies(rateLimiterUC usecase.RateLimiterUseCase, failOpen bool, closer io.Closer, logger *slog.Logger) *Dependencies {
+func wireHTTPDependencies(rateLimiterUC usecase.RateLimiterUseCase, cfg *config.Config, alg service.Algorithm, closer io.Closer, logger *slog.Logger) *Dependencies {
 	return &Dependencies{
 		GetHealthHandler:    handler.NewGetHealthHandler(logger),
 		GetPingHandler:      handler.NewGetPingHandler(logger),
 		CreateAPIKeyHandler: handler.NewCreateAPIKeyHandler(rateLimiterUC, logger),
-		RateLimitMiddleware: middleware.NewRateLimitMiddleware(rateLimiterUC, failOpen, logger),
+		PlaygroundHandler: handler.NewPlaygroundHandler(handler.PlaygroundConfig{
+			StorageType:             cfg.StorageType,
+			RateLimitAlgorithm:      string(alg),
+			FailOpen:                cfg.FailOpen,
+			RateByIPTimeWindow:      cfg.RateByIPTimeWindow,
+			RateByIPMaxRequests:     cfg.RateByIPMaxRequests,
+			RateByIPBlockedDuration: cfg.RateByIPBlockedDuration,
+			EnableTokenLimiting:     cfg.EnableTokenLimiting,
+			DefaultTokenTTL:         cfg.DefaultTokenTTL,
+		}, logger),
+		RateLimitMiddleware: middleware.NewRateLimitMiddleware(rateLimiterUC, cfg.FailOpen, logger),
 		closer:              closer,
 	}
 }
 
-func buildStore(ctx context.Context, cfg *config.Config, logger *slog.Logger) (service.LimiterStore, io.Closer, error) {
-	alg, err := resolveAlgorithm(cfg.RateLimitAlgorithm)
-	if err != nil {
-		return nil, nil, err
-	}
-
+func buildStore(ctx context.Context, cfg *config.Config, alg service.Algorithm, logger *slog.Logger) (service.LimiterStore, io.Closer, error) {
 	switch cfg.StorageType {
 	case config.StorageTypeMemory:
 		return buildInMemoryStore(alg, logger)
