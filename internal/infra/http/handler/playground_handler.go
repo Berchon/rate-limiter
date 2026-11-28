@@ -1,0 +1,124 @@
+package handler
+
+import (
+	"io/fs"
+	"log/slog"
+	"mime"
+	"net/http"
+	"path"
+
+	"github.com/Berchon/rate-limiter/internal/infra/http/playground"
+)
+
+var allowedPlaygroundAssets = map[string]string{
+	"/":                          "index.html",
+	"/playground":                "index.html",
+	"/assets/css/theme.css":      "css/theme.css",
+	"/assets/css/layout.css":     "css/layout.css",
+	"/assets/css/components.css": "css/components.css",
+	"/assets/css/telemetry.css":  "css/telemetry.css",
+	"/assets/js/logic.js":        "js/logic.js",
+	"/assets/js/state.js":        "js/state.js",
+	"/assets/js/api.js":          "js/api.js",
+	"/assets/js/dom.js":          "js/dom.js",
+	"/assets/js/thermometer.js":  "js/thermometer.js",
+	"/assets/js/main.js":         "js/main.js",
+}
+
+// PlaygroundHandler serves the embedded interactive rate-limiter playground UI, static assets, and runtime config.
+type PlaygroundHandler interface {
+	HTTPHandler
+}
+
+// PlaygroundConfig exposes non-sensitive runtime rate-limiter settings to the playground UI.
+type PlaygroundConfig struct {
+	StorageType             string `json:"storage_type"`
+	RateLimitAlgorithm      string `json:"rate_limit_algorithm"`
+	FailOpen                bool   `json:"fail_open"`
+	RateByIPTimeWindow      int    `json:"rate_by_ip_time_window"`
+	RateByIPMaxRequests     int    `json:"rate_by_ip_max_requests"`
+	RateByIPBlockedDuration int    `json:"rate_by_ip_blocked_duration"`
+	EnableTokenLimiting     bool   `json:"enable_token_limiting"`
+	DefaultTokenTTL         int    `json:"default_token_ttl"`
+}
+
+type playgroundHandler struct {
+	assets   fs.FS
+	config   PlaygroundConfig
+	response *ResponseHandler
+	logger   *slog.Logger
+}
+
+// NewPlaygroundHandler creates a PlaygroundHandler backed by the embedded playground assets.
+func NewPlaygroundHandler(cfg PlaygroundConfig, logger *slog.Logger) PlaygroundHandler {
+	assets, err := playground.AssetsFS()
+	if err != nil {
+		if logger == nil {
+			logger = slog.Default()
+		}
+		logger.Error("failed to initialize playground embedded assets", "error", err)
+	}
+
+	return NewPlaygroundHandlerWithFS(assets, cfg, logger)
+}
+
+// NewPlaygroundHandlerWithFS creates a PlaygroundHandler using the provided filesystem and config.
+func NewPlaygroundHandlerWithFS(assets fs.FS, cfg PlaygroundConfig, logger *slog.Logger) PlaygroundHandler {
+	if logger == nil {
+		logger = slog.Default()
+	}
+
+	return &playgroundHandler{
+		assets:   assets,
+		config:   cfg,
+		response: NewResponseHandler(logger),
+		logger:   logger,
+	}
+}
+
+// Handle serves the playground HTML page, static assets under /assets/, and runtime config at /playground/config.
+func (h *playgroundHandler) Handle(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path == "/playground/config" {
+		w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
+		h.response.RequestResponse(w, r, h.config, http.StatusOK)
+		return
+	}
+
+	if h.assets == nil {
+		http.Error(w, "playground assets unavailable", http.StatusInternalServerError)
+		return
+	}
+
+	assetName, ok := allowedPlaygroundAssets[r.URL.Path]
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+
+	h.serveFile(w, r, assetName)
+}
+
+func (h *playgroundHandler) serveFile(w http.ResponseWriter, r *http.Request, name string) {
+	info, err := fs.Stat(h.assets, name)
+	if err != nil || info.IsDir() {
+		http.NotFound(w, r)
+		return
+	}
+
+	content, err := fs.ReadFile(h.assets, name)
+	if err != nil {
+		h.logger.ErrorContext(r.Context(), "failed to read playground asset", "asset", name, "error", err)
+		http.Error(w, "failed to load playground asset", http.StatusInternalServerError)
+		return
+	}
+
+	if contentType := mime.TypeByExtension(path.Ext(name)); contentType != "" {
+		w.Header().Set("Content-Type", contentType)
+	}
+	w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
+	w.WriteHeader(http.StatusOK)
+
+	if _, err := w.Write(content); err != nil {
+		h.logger.ErrorContext(r.Context(), "failed to write playground response", "asset", name, "error", err)
+	}
+}

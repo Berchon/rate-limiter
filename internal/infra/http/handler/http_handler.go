@@ -1,4 +1,4 @@
-// Package handler provides HTTP handlers for health, ping, and API key management.
+// Package handler provides HTTP handlers for health, ping, API key management, and the embedded playground.
 package handler
 
 import "net/http"
