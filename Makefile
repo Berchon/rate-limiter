@@ -17,7 +17,7 @@ GOLANGCI_LINT ?= golangci-lint
 MOCKERY_VERSION ?= v3.9.2
 MOCKERY ?= go run github.com/vektra/mockery/v3@$(MOCKERY_VERSION)
 
-.PHONY: build run test test-unit test-integration coverage lint mocks setup-hooks docker-up docker-down clean
+.PHONY: build run test test-unit test-integration bench coverage lint mocks setup-hooks docker-up docker-down clean
 
 build:
 	@mkdir -p $(BIN_DIR)
@@ -28,6 +28,11 @@ run:
 
 test:
 	go test -race ./...
+
+bench:
+	@echo "Columns: <Benchmark Name>-<GOMAXPROCS (logical CPUs)> | Iterations executed | Avg time per op | Heap bytes allocated per op | Heap allocations per op"
+	@echo ""
+	go test -run=^$$ -bench=BenchmarkAllowRequest -benchmem ./internal/business/usecase/...
 
 test-unit:
 	go test -race -covermode=atomic -coverprofile=$(UNIT_COV_FILE) ./internal/... ./cmd/...
