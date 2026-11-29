@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `BenchmarkAllowRequest` micro-benchmark suite in `internal/business/usecase/limiter_benchmark_test.go` comparing throughput (`ns/op`) and allocations (`B/op`, `allocs/op`) across `InMemoryStore` and `RedisStore` (`miniredis` by default, or `REDIS_BENCH_ADDR` when set) for both `fixed_window` and `sliding_window` algorithms in sequential and parallel modes.
+- `make bench` target in `Makefile` to run `BenchmarkAllowRequest` with `-benchmem`.
+
 ## [0.4.0] - 2026-11-28
 
 ### Added
