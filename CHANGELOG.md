@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-11-29
+
 ### Added
 - Multi-environment Continuous Deployment workflow (`.github/workflows/deploy.yml`) with automated Render staging deployments on `dev` pushes (`deploy-staging` via `RENDER_STAGING_DEPLOY_HOOK_URL`) alongside production deployments on `main` pushes (`deploy-production` via `RENDER_DEPLOY_HOOK_URL`), per-branch concurrency isolation, and GitHub Environments (`staging` and `production`).
 - Automated multi-arch (`linux/amd64`, `linux/arm64`) Docker image publishing workflow (`.github/workflows/ghcr.yml`) to GitHub Container Registry (`ghcr.io`) on SemVer release tags (`v*`) with OCI metadata and `latest` tagging via `docker/metadata-action`.
