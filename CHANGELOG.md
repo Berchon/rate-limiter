@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Automated multi-arch (`linux/amd64`, `linux/arm64`) Docker image publishing workflow (`.github/workflows/ghcr.yml`) to GitHub Container Registry (`ghcr.io`) on SemVer release tags (`v*`) with OCI metadata and `latest` tagging via `docker/metadata-action`.
 - Reproducible Dev Container environment (`.devcontainer/devcontainer.json`, `.devcontainer/Dockerfile`, and `.devcontainer/docker-compose.devcontainer.yml`) reusing the `redis:7-alpine` service from `docker-compose.yml` with pinned Go `1.26.4`, `golangci-lint` `v2.15.0`, `mockery` `v3.9.2`, `gh`, `redis-tools`, and automatic Git hook setup.
 - `BenchmarkAllowRequest` micro-benchmark suite in `internal/business/usecase/limiter_benchmark_test.go` comparing throughput (`ns/op`) and allocations (`B/op`, `allocs/op`) across `InMemoryStore` and `RedisStore` (`miniredis` by default, or `REDIS_BENCH_ADDR` when set) for both `fixed_window` and `sliding_window` algorithms in sequential and parallel modes.
 - `make bench` target in `Makefile` to run `BenchmarkAllowRequest` with `-benchmem`.
