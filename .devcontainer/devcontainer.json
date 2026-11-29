@@ -1,0 +1,51 @@
+{
+  "name": "rate-limiter (Go 1.26.4 + Redis)",
+  "dockerComposeFile": [
+    "../docker-compose.yml",
+    "docker-compose.devcontainer.yml"
+  ],
+  "service": "devcontainer",
+  "runServices": [
+    "redis",
+    "devcontainer"
+  ],
+  "workspaceFolder": "/workspaces/rate-limiter",
+  "remoteUser": "vscode",
+  "forwardPorts": [
+    8080,
+    6379
+  ],
+  "portsAttributes": {
+    "8080": {
+      "label": "Rate Limiter HTTP API",
+      "onAutoForward": "notify"
+    },
+    "6379": {
+      "label": "Redis",
+      "onAutoForward": "silent"
+    }
+  },
+  "postCreateCommand": "make setup-hooks && go mod download",
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "golang.go",
+        "humao.rest-client",
+        "redhat.vscode-yaml",
+        "ms-azuretools.vscode-docker"
+      ],
+      "settings": {
+        "go.useLanguageServer": true,
+        "go.toolsManagement.autoUpdate": false,
+        "go.lintTool": "golangci-lint",
+        "go.lintFlags": [
+          "--fast=false"
+        ],
+        "go.testFlags": [
+          "-race"
+        ],
+        "editor.formatOnSave": true
+      }
+    }
+  }
+}
