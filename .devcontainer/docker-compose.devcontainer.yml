@@ -1,0 +1,17 @@
+services:
+  devcontainer:
+    build:
+      context: .
+      dockerfile: .devcontainer/Dockerfile
+    container_name: rate-limiter-devcontainer
+    init: true
+    volumes:
+      - .:/workspaces/rate-limiter:cached
+      - go-mod-cache:/go/pkg/mod
+    command: sleep infinity
+    depends_on:
+      redis:
+        condition: service_healthy
+
+volumes:
+  go-mod-cache:
