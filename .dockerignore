@@ -3,6 +3,7 @@
 .gitignore
 .githooks
 .github
+.devcontainer
 
 # Local environment and secrets
 .env

@@ -6,22 +6,47 @@ on:
     types:
       - completed
     branches:
+      - dev
       - main
 
 permissions:
   contents: read
 
 concurrency:
-  group: cd-production
+  group: cd-${{ github.event.workflow_run.head_branch }}
   cancel-in-progress: false
 
 jobs:
-  deploy:
+  deploy-staging:
+    name: Deploy to Render (Staging)
+    runs-on: ubuntu-latest
+    environment: staging
+    if: >-
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_branch == 'dev'
+    steps:
+      - name: Trigger Render Staging Deploy Hook
+        env:
+          RENDER_STAGING_DEPLOY_HOOK_URL: ${{ secrets.RENDER_STAGING_DEPLOY_HOOK_URL }}
+        run: |
+          if [ -z "${RENDER_STAGING_DEPLOY_HOOK_URL}" ]; then
+            echo "Error: RENDER_STAGING_DEPLOY_HOOK_URL secret is not configured."
+            exit 1
+          fi
+          curl -fsS --connect-timeout 10 --max-time 30 -X POST "${RENDER_STAGING_DEPLOY_HOOK_URL}"
+          echo "Render staging deployment triggered successfully."
+
+  deploy-production:
     name: Deploy to Render (Production)
     runs-on: ubuntu-latest
-    if: ${{ github.event.workflow_run.conclusion == 'success' }}
+    environment: production
+    if: >-
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_branch == 'main'
     steps:
-      - name: Trigger Render Deploy Hook
+      - name: Trigger Render Production Deploy Hook
         env:
           RENDER_DEPLOY_HOOK_URL: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
         run: |
@@ -29,5 +54,5 @@ jobs:
             echo "Error: RENDER_DEPLOY_HOOK_URL secret is not configured."
             exit 1
           fi
-          curl -fsS -X POST "${RENDER_DEPLOY_HOOK_URL}"
+          curl -fsS --connect-timeout 10 --max-time 30 -X POST "${RENDER_DEPLOY_HOOK_URL}"
           echo "Render production deployment triggered successfully."

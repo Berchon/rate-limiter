@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-11-29
+
+### Added
+- Multi-environment Continuous Deployment workflow (`.github/workflows/deploy.yml`) with automated Render staging deployments on `dev` pushes (`deploy-staging` via `RENDER_STAGING_DEPLOY_HOOK_URL`) alongside production deployments on `main` pushes (`deploy-production` via `RENDER_DEPLOY_HOOK_URL`), per-branch concurrency isolation, and GitHub Environments (`staging` and `production`).
+- Automated multi-arch (`linux/amd64`, `linux/arm64`) Docker image publishing workflow (`.github/workflows/ghcr.yml`) to GitHub Container Registry (`ghcr.io`) on SemVer release tags (`v*`) with OCI metadata and `latest` tagging via `docker/metadata-action`.
+- Reproducible Dev Container environment (`.devcontainer/devcontainer.json`, `.devcontainer/Dockerfile`, and `.devcontainer/docker-compose.devcontainer.yml`) reusing the `redis:7-alpine` service from `docker-compose.yml` with pinned Go `1.26.4`, `golangci-lint` `v2.15.0`, `mockery` `v3.9.2`, `gh`, `redis-tools`, and automatic Git hook setup.
+- `BenchmarkAllowRequest` micro-benchmark suite in `internal/business/usecase/limiter_benchmark_test.go` comparing throughput (`ns/op`) and allocations (`B/op`, `allocs/op`) across `InMemoryStore` and `RedisStore` (`miniredis` by default, or `REDIS_BENCH_ADDR` when set) for both `fixed_window` and `sliding_window` algorithms in sequential and parallel modes.
+- `make bench` target in `Makefile` to run `BenchmarkAllowRequest` with `-benchmem`.
+- Integration test coverage in `tests/integration/ratelimit_token_test.go` verifying IP quota exhaustion after token TTL expiry and fallback to IP limits when a blocked token's TTL expires.
+
+### Fixed
+- Playground request stream badge now displays `IP (fallback)` instead of `TOKEN` when an `API_KEY` header falls back to IP limits (expired TTL, disabled token limiting, or server-detected fallback).
+
 ## [0.4.0] - 2026-11-28
 
 ### Added

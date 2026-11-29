@@ -1,5 +1,8 @@
 # Stage 1: Build static Go binary
-FROM golang:1.26.4-alpine AS builder
+FROM --platform=$BUILDPLATFORM golang:1.26.4-alpine AS builder
+
+ARG TARGETOS=linux
+ARG TARGETARCH=amd64
 
 WORKDIR /src
 
@@ -9,7 +12,7 @@ RUN go mod download
 
 # Copy application source and compile a static binary
 COPY . .
-RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/rate-limiter ./cmd/webapp
+RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldflags="-s -w" -o /out/rate-limiter ./cmd/webapp
 
 # Stage 2: Minimal non-root runtime image
 FROM alpine:3.21

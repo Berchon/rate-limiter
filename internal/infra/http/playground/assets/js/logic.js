@@ -117,6 +117,19 @@ export function resolveEffectiveBucket({ bucketKey, knownToken, ipMaxConfigured,
   return { bucket: bucketKey, expiredOnServer: false };
 }
 
+export function resolveStreamMode({ toggleOn, token, bucket }) {
+  const trimmed = String(token || "").trim();
+  if (!toggleOn || trimmed === "") {
+    return "IP";
+  }
+
+  if (bucket === "ip") {
+    return "IP (fallback)";
+  }
+
+  return "TOKEN";
+}
+
 export function computeQuotaUsage(limitHeader, remainingHeader) {
   const limit = limitHeader !== null && limitHeader !== undefined ? Number(limitHeader) : NaN;
   const remaining = remainingHeader !== null && remainingHeader !== undefined ? Number(remainingHeader) : NaN;
