@@ -7,6 +7,7 @@ import {
   resolveActiveBucketKey,
   resolveEffectiveBucket,
   resolvePolicyBanner,
+  resolveStreamMode,
   resolveTokenMeta,
   summarizeStream
 } from "./logic.js";
@@ -200,7 +201,7 @@ async function handleToggleApiKeyChange() {
 }
 
 function recordStreamEntry(entry) {
-  const mode = el.toggleApiKey.checked && currentToken() !== "" ? "TOKEN" : "IP";
+  const mode = entry.mode ?? (el.toggleApiKey.checked && currentToken() !== "" ? "TOKEN" : "IP");
   const time = new Date().toLocaleTimeString([], { hour12: false });
 
   state.entries.unshift({
@@ -265,6 +266,11 @@ async function sendProtectedRequest() {
 
     thermometer.recordSnapshot(resolved.bucket, status, latencyMs, headers);
     recordStreamEntry({
+      mode: resolveStreamMode({
+        toggleOn: el.toggleApiKey.checked,
+        token: currentToken(),
+        bucket: resolved.bucket
+      }),
       status,
       latencyMs,
       limit: headers.get("X-RateLimit-Limit"),
@@ -275,6 +281,11 @@ async function sendProtectedRequest() {
     });
   } catch (err) {
     recordStreamEntry({
+      mode: resolveStreamMode({
+        toggleOn: el.toggleApiKey.checked,
+        token: currentToken(),
+        bucket: bucketKey
+      }),
       status: 0,
       latencyMs: 0,
       limit: null,

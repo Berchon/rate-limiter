@@ -11,6 +11,7 @@ import {
   resolveActiveBucketKey,
   resolveEffectiveBucket,
   resolvePolicyBanner,
+  resolveStreamMode,
   resolveTokenMeta,
   summarizeStream
 } from "./assets/js/logic.js";
@@ -130,6 +131,13 @@ test("resolveActiveBucketKey and resolveEffectiveBucket isolate IP vs Token and 
     resolveEffectiveBucket({ bucketKey: "token:abc", knownToken: known, ipMaxConfigured: 2, limitHeader: 5 }),
     { bucket: "token:abc", expiredOnServer: false }
   );
+});
+
+test("resolveStreamMode distinguishes IP, TOKEN, and IP (fallback)", () => {
+  assert.equal(resolveStreamMode({ toggleOn: false, token: "abc", bucket: "ip" }), "IP");
+  assert.equal(resolveStreamMode({ toggleOn: true, token: "   ", bucket: "ip" }), "IP");
+  assert.equal(resolveStreamMode({ toggleOn: true, token: "abc", bucket: "token:abc" }), "TOKEN");
+  assert.equal(resolveStreamMode({ toggleOn: true, token: "abc", bucket: "ip" }), "IP (fallback)");
 });
 
 test("computeQuotaUsage calculates percentage, color thresholds, and guards missing headers", () => {

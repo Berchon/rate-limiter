@@ -105,6 +105,23 @@ func TestRateLimitByToken(t *testing.T) {
 				rr = env.get(t, "192.0.2.25", token)
 				require.Equal(t, http.StatusOK, rr.Code)
 				assert.Equal(t, strconv.Itoa(ipMaxRequests), rr.Header().Get("X-RateLimit-Limit"))
+
+				exhaust(t, env, "192.0.2.25", token, ipMaxRequests-1)
+				assertRateLimited(t, env.get(t, "192.0.2.25", token))
+			})
+
+			t.Run("blocked token falls back to IP limits once its TTL expires", func(t *testing.T) {
+				env := setupEnv(t, defaultEnvOptions(mc.storageType, mc.algorithm))
+				token := env.createToken(t, 10, 2, 30, 1)
+
+				exhaust(t, env, "192.0.2.33", token, 2)
+				assertRateLimited(t, env.get(t, "192.0.2.33", token))
+
+				env.advance(expiryMargin(1))
+
+				rr := env.get(t, "192.0.2.33", token)
+				require.Equal(t, http.StatusOK, rr.Code)
+				assert.Equal(t, strconv.Itoa(ipMaxRequests), rr.Header().Get("X-RateLimit-Limit"))
 			})
 
 			t.Run("token_ttl zero uses the default token TTL", func(t *testing.T) {
