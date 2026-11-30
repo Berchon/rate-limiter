@@ -18,18 +18,23 @@ func newFixedWindowStrategy() *fixedWindowStrategy {
 }
 
 func (s *fixedWindowStrategy) record(key string, now time.Time, maxRequests, timeWindowSec int) (bool, int, int64) {
+	window := secondsToDuration(timeWindowSec)
 	entry, ok := s.counters[key]
 	if !ok || !now.Before(entry.expiresAt) {
 		entry = counterEntry{
 			count:     0,
-			expiresAt: now.Add(secondsToDuration(timeWindowSec)),
+			expiresAt: now.Add(window),
 		}
 	}
 
 	entry.count++
 	s.counters[key] = entry
 
-	resetSec := int64(durationToSeconds(entry.expiresAt.Sub(now)))
+	remaining := entry.expiresAt.Sub(now)
+	if remaining > window {
+		remaining = window
+	}
+	resetSec := int64(durationToSeconds(remaining))
 	if entry.count > maxRequests {
 		return false, 0, resetSec
 	}

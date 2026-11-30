@@ -13,13 +13,14 @@ import (
 
 func TestNewInMemoryStoreWithAlgorithm(t *testing.T) {
 	tests := []struct {
-		name    string
-		alg     service.Algorithm
-		wantErr bool
+		name         string
+		alg          service.Algorithm
+		wantStrategy any
+		wantErr      bool
 	}{
-		{name: "empty defaults to fixed window", alg: ""},
-		{name: "fixed window", alg: service.AlgorithmFixedWindow},
-		{name: "sliding window", alg: service.AlgorithmSlidingWindow},
+		{name: "empty defaults to fixed window", alg: "", wantStrategy: &fixedWindowStrategy{}},
+		{name: "fixed window", alg: service.AlgorithmFixedWindow, wantStrategy: &fixedWindowStrategy{}},
+		{name: "sliding window", alg: service.AlgorithmSlidingWindow, wantStrategy: &slidingWindowStrategy{}},
 		{name: "unsupported algorithm", alg: service.Algorithm("leaky_bucket"), wantErr: true},
 	}
 
@@ -34,11 +35,13 @@ func TestNewInMemoryStoreWithAlgorithm(t *testing.T) {
 			}
 			require.NoError(t, err)
 			require.NotNil(t, store)
+			assert.IsType(t, tc.wantStrategy, store.strategy)
 		})
 	}
 
 	t.Run("nil strategy falls back to fixed window", func(t *testing.T) {
 		store := newInMemoryStore(nil, time.Now)
+		assert.IsType(t, &fixedWindowStrategy{}, store.strategy)
 		res, err := store.AddRequest(context.Background(), *entity.NewLimiterKey("ip", "127.0.0.1"), 0, 2, 10, 5)
 		require.NoError(t, err)
 		assert.True(t, res.Allowed)
