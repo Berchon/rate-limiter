@@ -13,6 +13,7 @@ import (
 	"github.com/Berchon/rate-limiter/internal/business/dto"
 	"github.com/Berchon/rate-limiter/internal/infra/config"
 	"github.com/Berchon/rate-limiter/internal/infra/di"
+	"github.com/go-chi/chi"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -148,19 +149,6 @@ func TestRegisterRoutes(t *testing.T) {
 		assert.NotEmpty(t, rec2.Header().Get("Retry-After"))
 	})
 
-	t.Run("handles write error on GET /protected without panicking", func(t *testing.T) {
-		deps := newTestDependencies(t, 5)
-		router := RegisterRoutes(nil, deps)
-
-		req := httptest.NewRequest(http.MethodGet, "/protected", nil)
-		req.RemoteAddr = "192.0.2.20:12345"
-		fw := &failingResponseWriter{}
-
-		router.ServeHTTP(fw, req)
-
-		assert.Equal(t, http.StatusOK, fw.statusCode)
-	})
-
 	t.Run("serves playground routes without consuming rate-limit quota", func(t *testing.T) {
 		deps := newTestDependencies(t, 1)
 		router := RegisterRoutes(nil, deps)
@@ -174,5 +162,47 @@ func TestRegisterRoutes(t *testing.T) {
 			assert.Equal(t, http.StatusOK, rec.Code, "path %s", p)
 			assert.Empty(t, rec.Header().Get("X-RateLimit-Limit"), "path %s should bypass rate limiter", p)
 		}
+	})
+
+	t.Run("reuses provided router and omits playground routes when PlaygroundHandler is nil", func(t *testing.T) {
+		deps := newTestDependencies(t, 2)
+		deps.PlaygroundHandler = nil
+
+		existing := chi.NewRouter()
+		router := RegisterRoutes(existing, deps)
+		assert.Same(t, existing, router)
+
+		for _, p := range []string{"/", "/playground", "/playground/config", "/assets/js/main.js"} {
+			rec := httptest.NewRecorder()
+			router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, p, nil))
+			assert.Equal(t, http.StatusNotFound, rec.Code, "path %s should return 404 when PlaygroundHandler is nil", p)
+		}
+
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/health", nil))
+		assert.Equal(t, http.StatusOK, rec.Code)
+	})
+}
+
+func TestHandleProtected(t *testing.T) {
+	t.Run("writes 200 OK with plain text content type and body", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/protected", nil)
+		rec := httptest.NewRecorder()
+
+		handleProtected(rec, req)
+
+		assert.Equal(t, http.StatusOK, rec.Code)
+		assert.Equal(t, "text/plain; charset=utf-8", rec.Header().Get("Content-Type"))
+		assert.Equal(t, "protected content", rec.Body.String())
+	})
+
+	t.Run("handles response write error without panicking", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/protected", nil)
+		fw := &failingResponseWriter{}
+
+		handleProtected(fw, req)
+
+		assert.Equal(t, http.StatusOK, fw.statusCode)
+		assert.Equal(t, "text/plain; charset=utf-8", fw.Header().Get("Content-Type"))
 	})
 }

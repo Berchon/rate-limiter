@@ -91,18 +91,6 @@ func TestRateLimitMiddleware_Handle(t *testing.T) {
 			wantRetryAfterSeen: true,
 		},
 		{
-			name:               "blocks request without Retry-After when RetryAfterSeconds is zero",
-			remoteAddr:         "1.2.3.4:12345",
-			expectedIP:         "1.2.3.4",
-			decision:           &entity.RateLimitDecision{Allowed: false, Limit: 10, Remaining: 0, ResetSeconds: 15, RetryAfterSeconds: 0, Reason: "blocked"},
-			wantStatus:         stdhttp.StatusTooManyRequests,
-			wantErrorMessage:   expectedExceededError,
-			wantLimitHeader:    "10",
-			wantRemainHeader:   "0",
-			wantResetHeader:    "15",
-			wantRetryAfterSeen: false,
-		},
-		{
 			name:             "returns 503 fail-closed when limiter returns error",
 			remoteAddr:       "1.2.3.4:12345",
 			expectedIP:       "1.2.3.4",
@@ -270,6 +258,81 @@ func TestRateLimitMiddleware_Handle(t *testing.T) {
 			if tc.apiKey != "" && !tc.nilLogger {
 				assert.NotContains(t, logBuf.String(), tc.apiKey)
 			}
+		})
+	}
+}
+
+func TestRateLimitMiddleware_handleRateLimitExceeded(t *testing.T) {
+	tests := []struct {
+		name           string
+		ip             string
+		hasToken       bool
+		decision       *entity.RateLimitDecision
+		wantRetryAfter string
+	}{
+		{
+			name:     "sets Retry-After header and logs warning when RetryAfterSeconds is positive",
+			ip:       "192.0.2.10",
+			hasToken: true,
+			decision: &entity.RateLimitDecision{
+				Allowed:           false,
+				Reason:            "rate limit exceeded",
+				RetryAfterSeconds: 45,
+			},
+			wantRetryAfter: "45",
+		},
+		{
+			name:     "omits Retry-After header when RetryAfterSeconds is zero",
+			ip:       "192.0.2.11",
+			hasToken: false,
+			decision: &entity.RateLimitDecision{
+				Allowed:           false,
+				Reason:            "blocked",
+				RetryAfterSeconds: 0,
+			},
+			wantRetryAfter: "",
+		},
+		{
+			name:     "omits Retry-After header when RetryAfterSeconds is negative",
+			ip:       "192.0.2.12",
+			hasToken: false,
+			decision: &entity.RateLimitDecision{
+				Allowed:           false,
+				Reason:            "blocked",
+				RetryAfterSeconds: -5,
+			},
+			wantRetryAfter: "",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var logBuf bytes.Buffer
+			mw := &rateLimitMiddleware{
+				logger: slog.New(slog.NewJSONHandler(&logBuf, nil)),
+			}
+
+			rr := httptest.NewRecorder()
+			req := httptest.NewRequest(stdhttp.MethodGet, "/protected", nil)
+
+			mw.handleRateLimitExceeded(rr, req, tc.ip, tc.hasToken, tc.decision)
+
+			require.Equal(t, stdhttp.StatusTooManyRequests, rr.Code)
+			assert.Equal(t, "application/json", rr.Header().Get("Content-Type"))
+			assert.Equal(t, tc.wantRetryAfter, rr.Header().Get("Retry-After"))
+
+			var payload map[string]string
+			require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &payload))
+			assert.Equal(t, expectedExceededError, payload["error"])
+
+			var logEntry map[string]any
+			require.NoError(t, json.Unmarshal(logBuf.Bytes(), &logEntry))
+			assert.Equal(t, "WARN", logEntry["level"])
+			assert.Equal(t, "request rate limited", logEntry["msg"])
+			assert.Equal(t, tc.ip, logEntry["ip"])
+			assert.Equal(t, tc.hasToken, logEntry["has_token"])
+			assert.Equal(t, tc.decision.Reason, logEntry["reason"])
+			assert.Equal(t, float64(tc.decision.RetryAfterSeconds), logEntry["retry_after_sec"])
 		})
 	}
 }

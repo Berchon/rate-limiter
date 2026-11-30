@@ -37,6 +37,93 @@ func newTestDeps(t *testing.T) *di.Dependencies {
 	return deps
 }
 
+func TestDurationOrDefault(t *testing.T) {
+	const fallback = 10 * time.Second
+
+	tests := []struct {
+		name  string
+		value time.Duration
+		want  time.Duration
+	}{
+		{name: "positive duration overrides fallback", value: time.Nanosecond, want: time.Nanosecond},
+		{name: "zero duration falls back to default", value: 0, want: fallback},
+		{name: "negative duration falls back to default", value: -5 * time.Second, want: fallback},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, durationOrDefault(tc.value, fallback))
+		})
+	}
+}
+
+func TestResolveServerSettings(t *testing.T) {
+	defaults := serverSettings{
+		addr:              ":8080",
+		readHeaderTimeout: defaultReadHeaderTimeout,
+		readTimeout:       defaultReadTimeout,
+		writeTimeout:      defaultWriteTimeout,
+		idleTimeout:       defaultIdleTimeout,
+	}
+
+	tests := []struct {
+		name string
+		cfg  *config.Config
+		want serverSettings
+	}{
+		{
+			name: "nil config returns all defaults",
+			cfg:  nil,
+			want: defaults,
+		},
+		{
+			name: "empty config returns all defaults",
+			cfg:  &config.Config{},
+			want: defaults,
+		},
+		{
+			name: "custom port with zero and negative timeouts falls back per field",
+			cfg: &config.Config{
+				Port:                  "9090",
+				HTTPReadHeaderTimeout: -1 * time.Second,
+				HTTPReadTimeout:       0,
+				HTTPWriteTimeout:      20 * time.Second,
+				HTTPIdleTimeout:       -5 * time.Second,
+			},
+			want: serverSettings{
+				addr:              ":9090",
+				readHeaderTimeout: defaultReadHeaderTimeout,
+				readTimeout:       defaultReadTimeout,
+				writeTimeout:      20 * time.Second,
+				idleTimeout:       defaultIdleTimeout,
+			},
+		},
+		{
+			name: "empty port keeps default addr while applying custom timeouts",
+			cfg: &config.Config{
+				Port:                  "",
+				HTTPReadHeaderTimeout: 2 * time.Second,
+				HTTPReadTimeout:       4 * time.Second,
+				HTTPWriteTimeout:      6 * time.Second,
+				HTTPIdleTimeout:       8 * time.Second,
+			},
+			want: serverSettings{
+				addr:              ":8080",
+				readHeaderTimeout: 2 * time.Second,
+				readTimeout:       4 * time.Second,
+				writeTimeout:      6 * time.Second,
+				idleTimeout:       8 * time.Second,
+			},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, resolveServerSettings(tc.cfg))
+		})
+	}
+}
+
 func TestNewServer_ConfiguresTimeoutsAndDefaults(t *testing.T) {
 	deps := newTestDeps(t)
 
