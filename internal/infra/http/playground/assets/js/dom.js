@@ -89,26 +89,26 @@ export function buildEmptyState(message, hint) {
   return wrap;
 }
 
-export function buildStreamRow(item) {
-  const row = document.createElement("div");
-  row.className = "stream-row tabular";
+function buildStatusBadge(status) {
+  const badge = document.createElement("span");
+  const kind = status === 200 ? "ok" : status === 429 ? "err" : "warn";
+  badge.className = `badge badge-${kind}`;
+  badge.textContent = status > 0 ? `HTTP ${status}` : "NET ERR";
+  return badge;
+}
 
+function buildStreamRowTop(item) {
   const top = document.createElement("div");
   top.className = "stream-row-top";
 
   const left = document.createElement("span");
   left.className = "stream-row-left";
 
-  const badge = document.createElement("span");
-  const kind = item.status === 200 ? "ok" : item.status === 429 ? "err" : "warn";
-  badge.className = `badge badge-${kind}`;
-  badge.textContent = item.status > 0 ? `HTTP ${item.status}` : "NET ERR";
-
   const modeTag = document.createElement("span");
   modeTag.className = "mode-tag";
   modeTag.textContent = item.mode;
 
-  left.appendChild(badge);
+  left.appendChild(buildStatusBadge(item.status));
   left.appendChild(modeTag);
   left.appendChild(document.createTextNode(`${item.time} · ${item.latencyMs}ms`));
 
@@ -119,12 +119,18 @@ export function buildStreamRow(item) {
 
   top.appendChild(left);
   top.appendChild(right);
+  return top;
+}
+
+export function buildStreamRow(item) {
+  const row = document.createElement("div");
+  row.className = "stream-row tabular";
 
   const body = document.createElement("div");
   body.className = "stream-row-body";
   body.textContent = item.bodyText;
 
-  row.appendChild(top);
+  row.appendChild(buildStreamRowTop(item));
   row.appendChild(body);
   return row;
 }
