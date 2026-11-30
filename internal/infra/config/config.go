@@ -55,10 +55,68 @@ func LoadConfigWithLogger(logger *slog.Logger) (*Config, error) {
 		logger = slog.Default()
 	}
 
+	loadDotEnv(logger)
+
+	v := newConfigViper()
+
+	var cfg Config
+	if err := v.Unmarshal(&cfg); err != nil {
+		return nil, fmt.Errorf("failed to unmarshal config: %w", err)
+	}
+
+	cfg.normalize()
+
+	if err := cfg.Validate(); err != nil {
+		return nil, err
+	}
+
+	logLoadedConfig(logger, &cfg)
+
+	return &cfg, nil
+}
+
+// Validate checks that all required configuration invariants hold.
+func (c *Config) Validate() error {
+	if c == nil {
+		return errors.New("config cannot be nil")
+	}
+	if err := validatePort(c.Port); err != nil {
+		return err
+	}
+	if err := c.validateStorageAndAlgorithm(); err != nil {
+		return err
+	}
+	if err := c.validateRateLimitSettings(); err != nil {
+		return err
+	}
+	return c.validateHTTPTimeouts()
+}
+
+// MaskRedisURL redacts credentials from a Redis connection URL for safe logging.
+func MaskRedisURL(rawURL string) string {
+	if strings.TrimSpace(rawURL) == "" {
+		return ""
+	}
+
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return "<invalid>"
+	}
+
+	if u.User != nil {
+		u.User = url.User("redacted")
+	}
+
+	return u.String()
+}
+
+func loadDotEnv(logger *slog.Logger) {
 	if err := godotenv.Load(".env"); err != nil {
 		logger.Info("no .env file found, reading configuration from environment variables")
 	}
+}
 
+func newConfigViper() *viper.Viper {
 	v := viper.New()
 
 	// Defaults aligned with .env.example and safe HTTP server timeouts.
@@ -78,21 +136,17 @@ func LoadConfigWithLogger(logger *slog.Logger) (*Config, error) {
 	v.SetDefault("HTTP_IDLE_TIMEOUT", 60*time.Second)
 
 	v.AutomaticEnv()
+	return v
+}
 
-	var cfg Config
-	if err := v.Unmarshal(&cfg); err != nil {
-		return nil, fmt.Errorf("failed to unmarshal config: %w", err)
-	}
+func (c *Config) normalize() {
+	c.Port = strings.TrimSpace(c.Port)
+	c.StorageType = strings.ToLower(strings.TrimSpace(c.StorageType))
+	c.RateLimitAlgorithm = strings.ToLower(strings.TrimSpace(c.RateLimitAlgorithm))
+	c.RedisURL = strings.TrimSpace(c.RedisURL)
+}
 
-	cfg.Port = strings.TrimSpace(cfg.Port)
-	cfg.StorageType = strings.ToLower(strings.TrimSpace(cfg.StorageType))
-	cfg.RateLimitAlgorithm = strings.ToLower(strings.TrimSpace(cfg.RateLimitAlgorithm))
-	cfg.RedisURL = strings.TrimSpace(cfg.RedisURL)
-
-	if err := cfg.Validate(); err != nil {
-		return nil, err
-	}
-
+func logLoadedConfig(logger *slog.Logger, cfg *Config) {
 	logger.Info("configuration loaded",
 		slog.String("port", cfg.Port),
 		slog.String("storage_type", cfg.StorageType),
@@ -109,21 +163,17 @@ func LoadConfigWithLogger(logger *slog.Logger) (*Config, error) {
 		slog.Duration("http_write_timeout", cfg.HTTPWriteTimeout),
 		slog.Duration("http_idle_timeout", cfg.HTTPIdleTimeout),
 	)
-
-	return &cfg, nil
 }
 
-// Validate checks that all required configuration invariants hold.
-func (c *Config) Validate() error {
-	if c == nil {
-		return errors.New("config cannot be nil")
-	}
-
-	portNum, err := strconv.Atoi(c.Port)
+func validatePort(port string) error {
+	portNum, err := strconv.Atoi(port)
 	if err != nil || portNum < 1 || portNum > 65535 {
-		return fmt.Errorf("invalid PORT %q: must be an integer between 1 and 65535", c.Port)
+		return fmt.Errorf("invalid PORT %q: must be an integer between 1 and 65535", port)
 	}
+	return nil
+}
 
+func (c *Config) validateStorageAndAlgorithm() error {
 	switch c.StorageType {
 	case StorageTypeRedis, StorageTypeMemory:
 	default:
@@ -137,56 +187,47 @@ func (c *Config) Validate() error {
 	}
 
 	if c.StorageType == StorageTypeRedis {
-		if err := validateRedisURL(c.RedisURL); err != nil {
-			return err
-		}
+		return validateRedisURL(c.RedisURL)
 	}
-
-	if c.RateByIPTimeWindow <= 0 {
-		return fmt.Errorf("invalid RATE_BY_IP_TIME_WINDOW %d: must be positive", c.RateByIPTimeWindow)
-	}
-	if c.RateByIPMaxRequests <= 0 {
-		return fmt.Errorf("invalid RATE_BY_IP_MAX_REQUESTS %d: must be positive", c.RateByIPMaxRequests)
-	}
-	if c.RateByIPBlockedDuration <= 0 {
-		return fmt.Errorf("invalid RATE_BY_IP_BLOCKED_DURATION %d: must be positive", c.RateByIPBlockedDuration)
-	}
-	if c.DefaultTokenTTL <= 0 {
-		return fmt.Errorf("invalid DEFAULT_TOKEN_TTL %d: must be positive", c.DefaultTokenTTL)
-	}
-
-	if c.HTTPReadHeaderTimeout <= 0 {
-		return fmt.Errorf("invalid HTTP_READ_HEADER_TIMEOUT %s: must be positive", c.HTTPReadHeaderTimeout)
-	}
-	if c.HTTPReadTimeout <= 0 {
-		return fmt.Errorf("invalid HTTP_READ_TIMEOUT %s: must be positive", c.HTTPReadTimeout)
-	}
-	if c.HTTPWriteTimeout <= 0 {
-		return fmt.Errorf("invalid HTTP_WRITE_TIMEOUT %s: must be positive", c.HTTPWriteTimeout)
-	}
-	if c.HTTPIdleTimeout <= 0 {
-		return fmt.Errorf("invalid HTTP_IDLE_TIMEOUT %s: must be positive", c.HTTPIdleTimeout)
-	}
-
 	return nil
 }
 
-// MaskRedisURL redacts credentials from a Redis connection URL for safe logging.
-func MaskRedisURL(rawURL string) string {
-	if strings.TrimSpace(rawURL) == "" {
-		return ""
+func (c *Config) validateRateLimitSettings() error {
+	checks := []struct {
+		name  string
+		value int
+	}{
+		{"RATE_BY_IP_TIME_WINDOW", c.RateByIPTimeWindow},
+		{"RATE_BY_IP_MAX_REQUESTS", c.RateByIPMaxRequests},
+		{"RATE_BY_IP_BLOCKED_DURATION", c.RateByIPBlockedDuration},
+		{"DEFAULT_TOKEN_TTL", c.DefaultTokenTTL},
 	}
 
-	u, err := url.Parse(rawURL)
-	if err != nil {
-		return "<invalid>"
+	for _, check := range checks {
+		if check.value <= 0 {
+			return fmt.Errorf("invalid %s %d: must be positive", check.name, check.value)
+		}
+	}
+	return nil
+}
+
+func (c *Config) validateHTTPTimeouts() error {
+	checks := []struct {
+		name  string
+		value time.Duration
+	}{
+		{"HTTP_READ_HEADER_TIMEOUT", c.HTTPReadHeaderTimeout},
+		{"HTTP_READ_TIMEOUT", c.HTTPReadTimeout},
+		{"HTTP_WRITE_TIMEOUT", c.HTTPWriteTimeout},
+		{"HTTP_IDLE_TIMEOUT", c.HTTPIdleTimeout},
 	}
 
-	if u.User != nil {
-		u.User = url.User("redacted")
+	for _, check := range checks {
+		if check.value <= 0 {
+			return fmt.Errorf("invalid %s %s: must be positive", check.name, check.value)
+		}
 	}
-
-	return u.String()
+	return nil
 }
 
 func validateRedisURL(rawURL string) error {

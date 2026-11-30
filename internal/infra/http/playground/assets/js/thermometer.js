@@ -28,6 +28,22 @@ export function createThermometerController(el, state, getActiveBucket, getExpec
     el.statRetry.textContent = "—";
   }
 
+  function handleExpiredSnapshot(bucketKey, snapshot, fallbackLimit) {
+    stopTicker();
+    state.bucketSnapshots.delete(bucketKey);
+    const label = snapshot.isBlocked ? "Ready to retry" : "Window reset";
+    renderIdle(snapshot.usage.limit || fallbackLimit, label);
+  }
+
+  function renderStaticFooter(snapshot) {
+    stopTicker();
+    el.retryCountdown.textContent = "Idle";
+    el.retryCountdown.className = "ttl-pill tabular";
+    el.ttlBar.style.width = "0%";
+    el.statReset.textContent = snapshot.reset ? `${snapshot.reset}s` : "—";
+    el.statRetry.textContent = snapshot.retryAfter ? `${snapshot.retryAfter}s` : "—";
+  }
+
   function startTicker(bucketKey, snapshot) {
     stopTicker();
     const prefix = snapshot.isBlocked ? "Blocked · retry in" : "Resets in";
@@ -44,10 +60,7 @@ export function createThermometerController(el, state, getActiveBucket, getExpec
 
       const leftMs = snapshot.deadline - performance.now();
       if (leftMs <= 0) {
-        stopTicker();
-        state.bucketSnapshots.delete(bucketKey);
-        const label = snapshot.isBlocked ? "Ready to retry" : "Window reset";
-        renderIdle(snapshot.usage.limit || getExpectedLimit(), label);
+        handleExpiredSnapshot(bucketKey, snapshot, getExpectedLimit());
         return;
       }
 
@@ -75,9 +88,7 @@ export function createThermometerController(el, state, getActiveBucket, getExpec
 
     const nowPerf = performance.now();
     if (snapshot.deadline > 0 && nowPerf >= snapshot.deadline) {
-      state.bucketSnapshots.delete(key);
-      const label = snapshot.isBlocked ? "Ready to retry" : "Window reset";
-      renderIdle(snapshot.usage.limit || fallbackLimit, label);
+      handleExpiredSnapshot(key, snapshot, fallbackLimit);
       return;
     }
 
@@ -89,12 +100,7 @@ export function createThermometerController(el, state, getActiveBucket, getExpec
       return;
     }
 
-    stopTicker();
-    el.retryCountdown.textContent = "Idle";
-    el.retryCountdown.className = "ttl-pill tabular";
-    el.ttlBar.style.width = "0%";
-    el.statReset.textContent = snapshot.reset ? `${snapshot.reset}s` : "—";
-    el.statRetry.textContent = snapshot.retryAfter ? `${snapshot.retryAfter}s` : "—";
+    renderStaticFooter(snapshot);
   }
 
   function paintSnapshotStats(snapshot) {

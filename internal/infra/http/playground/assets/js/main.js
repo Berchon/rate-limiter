@@ -86,6 +86,11 @@ async function loadRuntimeConfig() {
   }
 }
 
+function setTokenMetaMessage(text, colorVar) {
+  el.tokenMeta.style.color = colorVar;
+  setClampedText(el.tokenMeta, text);
+}
+
 function syncTokenMeta() {
   const token = currentToken();
   const meta = resolveTokenMeta({
@@ -93,8 +98,7 @@ function syncTokenMeta() {
     knownToken: state.knownTokens.get(token),
     nowMs: Date.now()
   });
-  el.tokenMeta.style.color = meta.colorVar;
-  setClampedText(el.tokenMeta, meta.text);
+  setTokenMetaMessage(meta.text, meta.colorVar);
 }
 
 function syncPolicyAndCurl() {
@@ -146,41 +150,45 @@ function watchTokenExpiry(token, expiresAtMs) {
   }, hopMs);
 }
 
+function readTokenFormPayload() {
+  return {
+    time_window: Number(el.inputWindow.value),
+    max_requests: Number(el.inputMax.value),
+    blocked_duration: Number(el.inputBlocked.value),
+    token_ttl: Number(el.inputTtl.value)
+  };
+}
+
+function activateCreatedToken(data) {
+  const expiresAtMs = Date.parse(data.expires_at);
+  state.knownTokens.set(data.token, {
+    maxRequests: Number(data.max_requests),
+    timeWindow: Number(data.time_window),
+    blockedDuration: Number(data.blocked_duration),
+    expiresAt: data.expires_at,
+    expiresAtMs
+  });
+
+  el.inputToken.value = data.token;
+  el.toggleApiKey.checked = true;
+  syncTokenMeta();
+  watchTokenExpiry(data.token, expiresAtMs);
+  syncPolicyAndCurl();
+}
+
 async function requestNewToken() {
   el.btnCreateToken.disabled = true;
   try {
-    const payload = {
-      time_window: Number(el.inputWindow.value),
-      max_requests: Number(el.inputMax.value),
-      blocked_duration: Number(el.inputBlocked.value),
-      token_ttl: Number(el.inputTtl.value)
-    };
-
-    const { ok, status, data } = await createAPIKey(payload);
+    const { ok, status, data } = await createAPIKey(readTokenFormPayload());
     if (!ok) {
-      el.tokenMeta.style.color = "var(--err)";
-      setClampedText(el.tokenMeta, `Error (${status}): ${data.error || "failed to create token"}`);
+      setTokenMetaMessage(`Error (${status}): ${data.error || "failed to create token"}`, "var(--err)");
       return false;
     }
 
-    const expiresAtMs = Date.parse(data.expires_at);
-    state.knownTokens.set(data.token, {
-      maxRequests: Number(data.max_requests),
-      timeWindow: Number(data.time_window),
-      blockedDuration: Number(data.blocked_duration),
-      expiresAt: data.expires_at,
-      expiresAtMs
-    });
-
-    el.inputToken.value = data.token;
-    el.toggleApiKey.checked = true;
-    syncTokenMeta();
-    watchTokenExpiry(data.token, expiresAtMs);
-    syncPolicyAndCurl();
+    activateCreatedToken(data);
     return true;
   } catch (err) {
-    el.tokenMeta.style.color = "var(--err)";
-    setClampedText(el.tokenMeta, `Network error: ${err.message}`);
+    setTokenMetaMessage(`Network error: ${err.message}`, "var(--err)");
     return false;
   } finally {
     el.btnCreateToken.disabled = false;
@@ -189,8 +197,7 @@ async function requestNewToken() {
 
 async function handleToggleApiKeyChange() {
   if (el.toggleApiKey.checked && currentToken() === "") {
-    el.tokenMeta.style.color = "var(--text-secondary)";
-    setClampedText(el.tokenMeta, "Generating a fresh API key automatically...");
+    setTokenMetaMessage("Generating a fresh API key automatically...", "var(--text-secondary)");
     const created = await requestNewToken();
     if (!created) {
       syncPolicyAndCurl();
@@ -243,6 +250,47 @@ function renderStream() {
   el.requestLog.appendChild(fragment);
 }
 
+function markServerTokenExpired(known) {
+  known.expiresAtMs = Date.now() - 1;
+  syncTokenMeta();
+  syncPolicyAndCurl();
+}
+
+function recordProtectedSuccess(bucket, status, latencyMs, headers, bodyText) {
+  thermometer.recordSnapshot(bucket, status, latencyMs, headers);
+  recordStreamEntry({
+    mode: resolveStreamMode({
+      toggleOn: el.toggleApiKey.checked,
+      token: currentToken(),
+      bucket
+    }),
+    status,
+    latencyMs,
+    limit: headers.get("X-RateLimit-Limit"),
+    remaining: headers.get("X-RateLimit-Remaining"),
+    reset: headers.get("X-RateLimit-Reset"),
+    retryAfter: headers.get("Retry-After"),
+    bodyText
+  });
+}
+
+function recordProtectedError(bucket, err) {
+  recordStreamEntry({
+    mode: resolveStreamMode({
+      toggleOn: el.toggleApiKey.checked,
+      token: currentToken(),
+      bucket
+    }),
+    status: 0,
+    latencyMs: 0,
+    limit: null,
+    remaining: null,
+    reset: null,
+    retryAfter: null,
+    bodyText: `Network error: ${err.message}`
+  });
+}
+
 async function sendProtectedRequest() {
   const token = currentToken();
   const bucketKey = activeBucket();
@@ -259,41 +307,12 @@ async function sendProtectedRequest() {
     });
 
     if (resolved.expiredOnServer && known) {
-      known.expiresAtMs = Date.now() - 1;
-      syncTokenMeta();
-      syncPolicyAndCurl();
+      markServerTokenExpired(known);
     }
 
-    thermometer.recordSnapshot(resolved.bucket, status, latencyMs, headers);
-    recordStreamEntry({
-      mode: resolveStreamMode({
-        toggleOn: el.toggleApiKey.checked,
-        token: currentToken(),
-        bucket: resolved.bucket
-      }),
-      status,
-      latencyMs,
-      limit: headers.get("X-RateLimit-Limit"),
-      remaining: headers.get("X-RateLimit-Remaining"),
-      reset: headers.get("X-RateLimit-Reset"),
-      retryAfter: headers.get("Retry-After"),
-      bodyText
-    });
+    recordProtectedSuccess(resolved.bucket, status, latencyMs, headers, bodyText);
   } catch (err) {
-    recordStreamEntry({
-      mode: resolveStreamMode({
-        toggleOn: el.toggleApiKey.checked,
-        token: currentToken(),
-        bucket: bucketKey
-      }),
-      status: 0,
-      latencyMs: 0,
-      limit: null,
-      remaining: null,
-      reset: null,
-      retryAfter: null,
-      bodyText: `Network error: ${err.message}`
-    });
+    recordProtectedError(bucketKey, err);
   }
 }
 
@@ -316,6 +335,41 @@ async function fireBurst() {
   }
 }
 
+function applyPresetChip(chip) {
+  el.presetChips.forEach((item) => item.classList.remove("preset-active"));
+  chip.classList.add("preset-active");
+  el.inputWindow.value = chip.dataset.window;
+  el.inputMax.value = chip.dataset.max;
+  el.inputBlocked.value = chip.dataset.blocked;
+  el.inputTtl.value = chip.dataset.ttl;
+}
+
+function setBurstMode(mode) {
+  state.burstMode = mode;
+  el.modeSeq.classList.toggle("seg-active", mode === "sequential");
+  el.modeConc.classList.toggle("seg-active", mode === "concurrent");
+}
+
+function setActiveFilter(selectedTab) {
+  state.activeFilter = selectedTab.dataset.filter;
+  el.filterTabs.forEach((item) => item.classList.toggle("filter-active", item === selectedTab));
+  renderStream();
+}
+
+function clearStreamLog() {
+  state.entries.length = 0;
+  renderStream();
+}
+
+function handleKeydown(event) {
+  if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
+    event.preventDefault();
+    if (!el.btnSingle.disabled) {
+      sendProtectedRequest();
+    }
+  }
+}
+
 function bindEvents() {
   el.btnHealth.addEventListener("click", checkHealth);
   el.tokenForm.addEventListener("submit", async (event) => {
@@ -329,49 +383,21 @@ function bindEvents() {
   });
 
   el.presetChips.forEach((chip) => {
-    chip.addEventListener("click", () => {
-      el.presetChips.forEach((item) => item.classList.remove("preset-active"));
-      chip.classList.add("preset-active");
-      el.inputWindow.value = chip.dataset.window;
-      el.inputMax.value = chip.dataset.max;
-      el.inputBlocked.value = chip.dataset.blocked;
-      el.inputTtl.value = chip.dataset.ttl;
-    });
+    chip.addEventListener("click", () => applyPresetChip(chip));
   });
-
   [el.modeSeq, el.modeConc].forEach((button) => {
-    button.addEventListener("click", () => {
-      state.burstMode = button.dataset.mode;
-      el.modeSeq.classList.toggle("seg-active", state.burstMode === "sequential");
-      el.modeConc.classList.toggle("seg-active", state.burstMode === "concurrent");
-    });
+    button.addEventListener("click", () => setBurstMode(button.dataset.mode));
   });
-
   el.filterTabs.forEach((tab) => {
-    tab.addEventListener("click", () => {
-      state.activeFilter = tab.dataset.filter;
-      el.filterTabs.forEach((item) => item.classList.toggle("filter-active", item === tab));
-      renderStream();
-    });
+    tab.addEventListener("click", () => setActiveFilter(tab));
   });
 
   el.btnCopyToken.addEventListener("click", () => copyWithFeedback(el.btnCopyToken, currentToken()));
   el.btnCopyCurl.addEventListener("click", () => copyWithFeedback(el.btnCopyCurl, state.currentCurlCommand));
   el.btnSingle.addEventListener("click", sendProtectedRequest);
   el.btnBurst.addEventListener("click", fireBurst);
-  el.btnClearLog.addEventListener("click", () => {
-    state.entries.length = 0;
-    renderStream();
-  });
-
-  document.addEventListener("keydown", (event) => {
-    if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
-      event.preventDefault();
-      if (!el.btnSingle.disabled) {
-        sendProtectedRequest();
-      }
-    }
-  });
+  el.btnClearLog.addEventListener("click", clearStreamLog);
+  document.addEventListener("keydown", handleKeydown);
 }
 
 bindEvents();

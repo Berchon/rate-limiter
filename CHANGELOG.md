@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- Refactored overly long and multi-responsibility functions across configuration loading and validation (`internal/infra/config`), rate-limit decision construction (`internal/business/usecase`), HTTP server/middleware/routes (`internal/infra/http`), and embedded playground scripts (`internal/infra/http/playground/assets/js`) into smaller single-responsibility helpers without altering external contracts or behavior.
+
 ## [0.5.0] - 2026-11-29
 
 ### Added

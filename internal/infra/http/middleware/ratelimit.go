@@ -60,22 +60,32 @@ func (m *rateLimitMiddleware) Handle(next stdhttp.Handler) stdhttp.Handler {
 		setRateLimitHeaders(w, decision)
 
 		if !decision.Allowed {
-			if decision.RetryAfterSeconds > 0 {
-				w.Header().Set("Retry-After", strconv.Itoa(decision.RetryAfterSeconds))
-			}
-
-			m.logger.WarnContext(r.Context(), "request rate limited",
-				"ip", ip,
-				"has_token", hasToken,
-				"reason", decision.Reason,
-				"retry_after_sec", decision.RetryAfterSeconds,
-			)
-			WriteRateLimitExceeded(w)
+			m.handleRateLimitExceeded(w, r, ip, hasToken, decision)
 			return
 		}
 
 		next.ServeHTTP(w, r)
 	})
+}
+
+func (m *rateLimitMiddleware) handleRateLimitExceeded(
+	w stdhttp.ResponseWriter,
+	r *stdhttp.Request,
+	ip string,
+	hasToken bool,
+	decision *entity.RateLimitDecision,
+) {
+	if decision.RetryAfterSeconds > 0 {
+		w.Header().Set("Retry-After", strconv.Itoa(decision.RetryAfterSeconds))
+	}
+
+	m.logger.WarnContext(r.Context(), "request rate limited",
+		"ip", ip,
+		"has_token", hasToken,
+		"reason", decision.Reason,
+		"retry_after_sec", decision.RetryAfterSeconds,
+	)
+	WriteRateLimitExceeded(w)
 }
 
 func (m *rateLimitMiddleware) handleEvaluationFailure(

@@ -233,22 +233,37 @@ func (uc *rateLimiterUseCase) buildDecision(
 	result service.AddRequestResult,
 ) (*entity.RateLimitDecision, error) {
 	if result.Allowed {
-		uc.logger.Debug("request allowed",
-			"key_type", policy.key.Prefix,
-			"remaining", result.Remaining,
-			"reset_sec", result.ResetSeconds,
-		)
-
-		return &entity.RateLimitDecision{
-			Allowed:           true,
-			Limit:             policy.cfg.MaxRequests,
-			Remaining:         result.Remaining,
-			ResetSeconds:      result.ResetSeconds,
-			RetryAfterSeconds: 0,
-			Reason:            "",
-		}, nil
+		return uc.buildAllowedDecision(policy, result), nil
 	}
 
+	return uc.buildRejectedDecision(ctx, policy, result)
+}
+
+func (uc *rateLimiterUseCase) buildAllowedDecision(
+	policy resolvedPolicy,
+	result service.AddRequestResult,
+) *entity.RateLimitDecision {
+	uc.logger.Debug("request allowed",
+		"key_type", policy.key.Prefix,
+		"remaining", result.Remaining,
+		"reset_sec", result.ResetSeconds,
+	)
+
+	return &entity.RateLimitDecision{
+		Allowed:           true,
+		Limit:             policy.cfg.MaxRequests,
+		Remaining:         result.Remaining,
+		ResetSeconds:      result.ResetSeconds,
+		RetryAfterSeconds: 0,
+		Reason:            "",
+	}
+}
+
+func (uc *rateLimiterUseCase) buildRejectedDecision(
+	ctx context.Context,
+	policy resolvedPolicy,
+	result service.AddRequestResult,
+) (*entity.RateLimitDecision, error) {
 	retryAfter, resetSec, err := uc.ensureBlocked(ctx, policy, result)
 	if err != nil {
 		return nil, err
