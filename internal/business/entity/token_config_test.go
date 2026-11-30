@@ -36,6 +36,22 @@ func TestNewTokenConfig(t *testing.T) {
 			blockedDuration: 0,
 			tokenTTL:        120,
 		},
+		{
+			name:            "zero token TTL sets ExpiresAt equal to CreatedAt",
+			token:           "tok-789",
+			timeWindow:      10,
+			maxRequests:     5,
+			blockedDuration: 0,
+			tokenTTL:        0,
+		},
+		{
+			name:            "negative token TTL sets ExpiresAt before CreatedAt",
+			token:           "tok-000",
+			timeWindow:      10,
+			maxRequests:     5,
+			blockedDuration: 0,
+			tokenTTL:        -30,
+		},
 	}
 
 	for _, tc := range tests {
@@ -98,6 +114,14 @@ func TestTokenConfigDurations(t *testing.T) {
 
 		assert.Less(t, cfg.TTL(), time.Duration(0))
 	})
+
+	t.Run("TTL returns negative duration when ExpiresAt is zero", func(t *testing.T) {
+		t.Parallel()
+
+		cfg := &entity.TokenConfig{}
+
+		assert.Less(t, cfg.TTL(), time.Duration(0))
+	})
 }
 
 func TestNormalizeTokenID(t *testing.T) {
@@ -110,9 +134,14 @@ func TestNormalizeTokenID(t *testing.T) {
 	}{
 		{name: "raw token", input: "abc123", want: "abc123"},
 		{name: "surrounding whitespace", input: "  abc123  ", want: "abc123"},
+		{name: "tabs and newlines around prefixed token", input: "\t\ntoken:\t abc123 \r\n", want: "abc123"},
 		{name: "single prefix", input: "token:abc123", want: "abc123"},
 		{name: "double prefix", input: "token:token:abc123", want: "abc123"},
 		{name: "spaced repeated prefixes", input: "  token: token: abc123  ", want: "abc123"},
+		{name: "uppercase prefix is preserved case-sensitively", input: "TOKEN:abc123", want: "TOKEN:abc123"},
+		{name: "mixed-case prefix is preserved case-sensitively", input: "Token:abc123", want: "Token:abc123"},
+		{name: "mid-string token prefix is preserved", input: "abc-token:123", want: "abc-token:123"},
+		{name: "bare token word without colon is preserved", input: "token", want: "token"},
 		{name: "empty string", input: "", want: ""},
 		{name: "whitespace only", input: "   ", want: ""},
 		{name: "prefix only", input: "token:", want: ""},
