@@ -53,6 +53,36 @@ func TestPlaygroundEndpoints(t *testing.T) {
 				expectedBodySubstr: ".container",
 			},
 			{
+				name:               "layout.css served",
+				path:               "/assets/css/layout.css",
+				expectedStatus:     http.StatusOK,
+				expectedTypeSubstr: "text/css",
+			},
+			{
+				name:               "components.css served",
+				path:               "/assets/css/components.css",
+				expectedStatus:     http.StatusOK,
+				expectedTypeSubstr: "text/css",
+			},
+			{
+				name:               "telemetry.css served",
+				path:               "/assets/css/telemetry.css",
+				expectedStatus:     http.StatusOK,
+				expectedTypeSubstr: "text/css",
+			},
+			{
+				name:               "api.js served",
+				path:               "/assets/js/api.js",
+				expectedStatus:     http.StatusOK,
+				expectedTypeSubstr: "javascript",
+			},
+			{
+				name:               "state.js served",
+				path:               "/assets/js/state.js",
+				expectedStatus:     http.StatusOK,
+				expectedTypeSubstr: "javascript",
+			},
+			{
 				name:               "main.js served",
 				path:               "/assets/js/main.js",
 				expectedStatus:     http.StatusOK,

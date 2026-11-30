@@ -1,7 +1,10 @@
 package integration
 
 import (
+	"bytes"
 	"context"
+	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -76,6 +79,10 @@ func TestApplicationStartupFailures(t *testing.T) {
 		{name: "unsupported storage type", wantErr: "invalid STORAGE_TYPE", env: map[string]string{"STORAGE_TYPE": "postgres"}},
 		{name: "unsupported rate limit algorithm", wantErr: "invalid RATE_LIMIT_ALGORITHM", env: map[string]string{"RATE_LIMIT_ALGORITHM": "token_bucket"}},
 		{name: "malformed redis url", wantErr: "invalid REDIS_URL", env: map[string]string{"STORAGE_TYPE": "redis", "REDIS_URL": "http://localhost:6379"}},
+		{name: "redis url with empty host", wantErr: "invalid REDIS_URL", env: map[string]string{"STORAGE_TYPE": "redis", "REDIS_URL": "redis://:6379/0"}},
+		{name: "non-positive http read timeout", wantErr: "HTTP_READ_TIMEOUT", env: map[string]string{"HTTP_READ_TIMEOUT": "0s"}},
+		{name: "non-positive http write timeout", wantErr: "HTTP_WRITE_TIMEOUT", env: map[string]string{"HTTP_WRITE_TIMEOUT": "0s"}},
+		{name: "non-positive http idle timeout", wantErr: "HTTP_IDLE_TIMEOUT", env: map[string]string{"HTTP_IDLE_TIMEOUT": "0s"}},
 		{name: "non-positive rate window", wantErr: "RATE_BY_IP_TIME_WINDOW", env: map[string]string{"RATE_BY_IP_TIME_WINDOW": "0"}},
 		{name: "non-positive max requests", wantErr: "RATE_BY_IP_MAX_REQUESTS", env: map[string]string{"RATE_BY_IP_MAX_REQUESTS": "-1"}},
 		{name: "non-positive blocked duration", wantErr: "RATE_BY_IP_BLOCKED_DURATION", env: map[string]string{"RATE_BY_IP_BLOCKED_DURATION": "0"}},
@@ -161,5 +168,45 @@ func TestApplicationFailsWhenPortIsBusy(t *testing.T) {
 		assert.Error(t, err)
 	case <-time.After(5 * time.Second):
 		t.Fatal("application kept running despite the busy port")
+	}
+}
+
+func TestConfigRedactionInLogsAndString(t *testing.T) {
+	mr := miniredis.RunT(t)
+	opts := defaultEnvOptions(config.StorageTypeRedis, config.AlgorithmFixedWindow)
+	cfg := loadConfigWithOptions(t, "redis://alice:supersecret@"+mr.Addr()+"/0", opts)
+
+	var buf bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&buf, nil))
+	logger.Info("loaded config", "config", cfg)
+
+	assert.NotContains(t, buf.String(), "supersecret")
+	assert.Contains(t, buf.String(), "redacted")
+
+	summary := fmt.Sprint(cfg)
+	assert.NotContains(t, summary, "supersecret")
+	assert.Contains(t, summary, "redacted")
+}
+
+func TestNewAppDefaultLogger(t *testing.T) {
+	port := freePort(t)
+	loadConfigWithOptions(t, "", defaultEnvOptions(config.StorageTypeMemory, config.AlgorithmFixedWindow))
+	t.Setenv("PORT", port)
+
+	application, err := app.NewApp()
+	require.NoError(t, err)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- application.Run(ctx) }()
+
+	waitForServer(t, "http://127.0.0.1:"+port+"/health")
+	cancel()
+
+	select {
+	case err := <-done:
+		assert.NoError(t, err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("application did not shut down gracefully")
 	}
 }
