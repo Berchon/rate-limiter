@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { buildEmptyState, buildStreamRow, setClampedText } from "./assets/js/dom.js";
+import { buildEmptyState, buildStreamRow, copyWithFeedback, setClampedText } from "./assets/js/dom.js";
 
 function withFakeDocument(fn) {
   const previousDocument = globalThis.document;
@@ -150,4 +150,44 @@ test("buildStreamRow renders status badges, header metadata, retry suffix, and f
       assert.equal(body.textContent, tc.item.bodyText, tc.name);
     }
   });
+});
+
+test("copyWithFeedback preserves original label across rapid double-clicks", async () => {
+  const originalNavigator = globalThis.navigator;
+  const originalSetTimeout = globalThis.setTimeout;
+  const originalClearTimeout = globalThis.clearTimeout;
+
+  const timers = new Map();
+  let nextId = 1;
+  globalThis.setTimeout = (fn) => {
+    const id = nextId++;
+    timers.set(id, fn);
+    return id;
+  };
+  globalThis.clearTimeout = (id) => {
+    timers.delete(id);
+  };
+  Object.defineProperty(globalThis, "navigator", {
+    configurable: true,
+    value: { clipboard: { writeText: async () => {} } }
+  });
+
+  try {
+    const button = { textContent: "Copy" };
+    await copyWithFeedback(button, "tok-1");
+    assert.equal(button.textContent, "Copied!");
+
+    // Second click while "Copied!" is still displayed must not overwrite originalLabel.
+    await copyWithFeedback(button, "tok-1");
+    assert.equal(button.textContent, "Copied!");
+    assert.equal(timers.size, 1);
+
+    const [remainingTimer] = timers.values();
+    remainingTimer();
+    assert.equal(button.textContent, "Copy");
+  } finally {
+    Object.defineProperty(globalThis, "navigator", { configurable: true, value: originalNavigator });
+    globalThis.setTimeout = originalSetTimeout;
+    globalThis.clearTimeout = originalClearTimeout;
+  }
 });

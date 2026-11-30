@@ -1,8 +1,18 @@
+async function parseJSONSafely(res) {
+  try {
+    const text = await res.text();
+    if (!text) return null;
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+}
+
 export async function fetchHealth() {
   const startedAt = performance.now();
   const res = await fetch("/health");
   const latencyMs = Math.max(1, Math.round(performance.now() - startedAt));
-  const data = await res.json();
+  const data = await parseJSONSafely(res);
   return { ok: res.ok, status: res.status, latencyMs, data };
 }
 
@@ -11,7 +21,7 @@ export async function fetchRuntimeConfig() {
   if (!res.ok) {
     return null;
   }
-  return res.json();
+  return parseJSONSafely(res);
 }
 
 export async function createAPIKey(payload) {
@@ -20,14 +30,15 @@ export async function createAPIKey(payload) {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload)
   });
-  const data = await res.json();
+  const data = await parseJSONSafely(res);
   return { ok: res.ok, status: res.status, data };
 }
 
 export async function fetchProtected(token) {
   const headers = {};
-  if (token) {
-    headers["API_KEY"] = token;
+  const cleaned = token ? String(token).replace(/[\r\n]+/g, "").trim() : "";
+  if (cleaned) {
+    headers["API_KEY"] = cleaned;
   }
 
   const startedAt = performance.now();

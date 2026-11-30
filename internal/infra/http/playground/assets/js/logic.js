@@ -4,6 +4,20 @@ export function escapePosixSingleQuoted(value) {
   return String(value).replace(/'/g, "'\\''");
 }
 
+export function sanitizeTokenInput(token) {
+  return String(token || "").replace(/[\r\n]+/g, "").trim();
+}
+
+export function isTokenExpired(knownToken, nowMs) {
+  return Boolean(knownToken && Number.isFinite(knownToken.expiresAtMs) && knownToken.expiresAtMs <= nowMs);
+}
+
+export function clampBurstCount(rawValue) {
+  const n = Math.trunc(Number(rawValue));
+  if (!Number.isFinite(n) || n < 1) return 1;
+  return Math.min(50, n);
+}
+
 export function buildCurlCommand({ origin, toggleOn, token }) {
   const base = origin && origin !== "null" ? origin : "";
   const url = `${base}/protected`;
@@ -12,7 +26,7 @@ export function buildCurlCommand({ origin, toggleOn, token }) {
     return `curl -i ${url}`;
   }
 
-  const trimmed = String(token || "").trim();
+  const trimmed = sanitizeTokenInput(token);
   const displayToken = trimmed !== "" ? trimmed : "<paste-or-generate-token>";
   const safeHeader = escapePosixSingleQuoted(`API_KEY: ${displayToken}`);
   return `curl -i -H '${safeHeader}' ${url}`;
@@ -77,7 +91,7 @@ export function resolveTokenMeta({ token, knownToken, nowMs }) {
     };
   }
 
-  if (knownToken.expiresAtMs <= nowMs) {
+  if (isTokenExpired(knownToken, nowMs)) {
     return {
       colorVar: "var(--warn)",
       text: "Token TTL expired — requests with this key now fall back to IP limits (generate a new key to override)."
@@ -91,12 +105,12 @@ export function resolveTokenMeta({ token, knownToken, nowMs }) {
 }
 
 export function resolveActiveBucketKey({ toggleOn, token, tokenLimitingEnabled, knownToken, nowMs }) {
-  const trimmed = String(token || "").trim();
+  const trimmed = sanitizeTokenInput(token);
   if (!toggleOn || trimmed === "" || !tokenLimitingEnabled) {
     return "ip";
   }
 
-  if (knownToken && knownToken.expiresAtMs <= nowMs) {
+  if (isTokenExpired(knownToken, nowMs)) {
     return "ip";
   }
 
@@ -107,6 +121,10 @@ export function resolveEffectiveBucket({ bucketKey, knownToken, ipMaxConfigured,
   const fellBackToIP =
     bucketKey.startsWith("token:") &&
     Boolean(knownToken) &&
+    Number.isFinite(limitHeader) &&
+    limitHeader > 0 &&
+    Number.isFinite(ipMaxConfigured) &&
+    ipMaxConfigured > 0 &&
     limitHeader === ipMaxConfigured &&
     knownToken.maxRequests !== ipMaxConfigured;
 
@@ -118,7 +136,7 @@ export function resolveEffectiveBucket({ bucketKey, knownToken, ipMaxConfigured,
 }
 
 export function resolveStreamMode({ toggleOn, token, bucket }) {
-  const trimmed = String(token || "").trim();
+  const trimmed = sanitizeTokenInput(token);
   if (!toggleOn || trimmed === "") {
     return "IP";
   }
@@ -130,9 +148,15 @@ export function resolveStreamMode({ toggleOn, token, bucket }) {
   return "TOKEN";
 }
 
+function parseOptionalNumber(raw) {
+  if (raw === null || raw === undefined) return NaN;
+  if (typeof raw === "string" && raw.trim() === "") return NaN;
+  return Number(raw);
+}
+
 export function computeQuotaUsage(limitHeader, remainingHeader) {
-  const limit = limitHeader !== null && limitHeader !== undefined ? Number(limitHeader) : NaN;
-  const remaining = remainingHeader !== null && remainingHeader !== undefined ? Number(remainingHeader) : NaN;
+  const limit = parseOptionalNumber(limitHeader);
+  const remaining = parseOptionalNumber(remainingHeader);
 
   if (!Number.isFinite(limit) || limit <= 0 || !Number.isFinite(remaining)) {
     return { valid: false, limit: NaN, remaining: NaN, used: 0, pct: 0, colorVar: "var(--ok)" };

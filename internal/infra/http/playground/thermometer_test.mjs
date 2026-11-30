@@ -166,3 +166,69 @@ test("renderActiveBucket renders static footer when snapshot has no active count
   assert.equal(el.statReset.textContent, "—");
   assert.equal(el.statRetry.textContent, "—");
 });
+
+test("startTicker does not leak interval on synchronous expiry and supports stop()", () => {
+  const el = createFakeElements();
+  const state = createPlaygroundState();
+  let now = 1000;
+  let intervalCalls = 0;
+  let clearedCalls = 0;
+  let activeTick = null;
+
+  const clock = {
+    now: () => now,
+    setInterval: (fn) => {
+      intervalCalls += 1;
+      activeTick = fn;
+      return 42;
+    },
+    clearInterval: () => {
+      clearedCalls += 1;
+      activeTick = null;
+    }
+  };
+
+  const controller = createThermometerController(el, state, () => "ip", () => 5, clock);
+  controller.recordSnapshot(
+    "ip",
+    200,
+    5,
+    makeHeaders({
+      "X-RateLimit-Limit": "5",
+      "X-RateLimit-Remaining": "4",
+      "X-RateLimit-Reset": "10"
+    })
+  );
+  assert.equal(intervalCalls, 1);
+  assert.ok(activeTick !== null);
+
+  now += 3000;
+  activeTick();
+  assert.equal(el.statReset.textContent, "7s");
+
+  controller.stop();
+  assert.equal(clearedCalls, 1);
+  assert.equal(activeTick, null);
+
+  const beforeIntervals = intervalCalls;
+  state.bucketSnapshots.set("ip", {
+    status: 200,
+    latencyMs: 5,
+    limit: "5",
+    remaining: "4",
+    reset: "1",
+    retryAfter: null,
+    usage: { valid: true, limit: 5, remaining: 4, used: 1, pct: 20, colorVar: "var(--ok)" },
+    isBlocked: false,
+    totalMs: 1000,
+    deadline: now + 100
+  });
+  now += 50;
+  let reads = 0;
+  clock.now = () => {
+    reads += 1;
+    return reads === 1 ? now : now + 200;
+  };
+  controller.renderActiveBucket();
+  assert.equal(intervalCalls, beforeIntervals);
+});
