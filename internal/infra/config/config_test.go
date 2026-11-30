@@ -217,6 +217,7 @@ func TestConfig_Validate(t *testing.T) {
 			name: "valid memory config without redis url",
 			mutate: func(c *config.Config) {
 				c.StorageType = config.StorageTypeMemory
+				c.RateLimitAlgorithm = config.AlgorithmSlidingWindow
 				c.RedisURL = ""
 			},
 			wantErr: "",
@@ -227,104 +228,24 @@ func TestConfig_Validate(t *testing.T) {
 			wantErr:   "config cannot be nil",
 		},
 		{
-			name:    "empty port",
-			mutate:  func(c *config.Config) { c.Port = "" },
-			wantErr: "invalid PORT",
-		},
-		{
-			name:    "zero port",
-			mutate:  func(c *config.Config) { c.Port = "0" },
-			wantErr: "invalid PORT",
-		},
-		{
-			name:    "non-numeric port",
-			mutate:  func(c *config.Config) { c.Port = "abc" },
-			wantErr: "invalid PORT",
-		},
-		{
-			name:    "out of range port",
+			name:    "propagates port validation error",
 			mutate:  func(c *config.Config) { c.Port = "65536" },
 			wantErr: "invalid PORT",
 		},
 		{
-			name:    "invalid storage type",
+			name:    "propagates storage and algorithm validation error",
 			mutate:  func(c *config.Config) { c.StorageType = "sqlite" },
 			wantErr: "invalid STORAGE_TYPE",
 		},
 		{
-			name:    "valid sliding window algorithm",
-			mutate:  func(c *config.Config) { c.RateLimitAlgorithm = config.AlgorithmSlidingWindow },
-			wantErr: "",
-		},
-		{
-			name:    "empty rate limit algorithm",
-			mutate:  func(c *config.Config) { c.RateLimitAlgorithm = "" },
-			wantErr: "invalid RATE_LIMIT_ALGORITHM",
-		},
-		{
-			name:    "invalid rate limit algorithm",
-			mutate:  func(c *config.Config) { c.RateLimitAlgorithm = "token_bucket" },
-			wantErr: "invalid RATE_LIMIT_ALGORITHM",
-		},
-		{
-			name:    "empty redis url when storage is redis",
-			mutate:  func(c *config.Config) { c.RedisURL = "" },
-			wantErr: "invalid REDIS_URL",
-		},
-		{
-			name:    "malformed redis url syntax",
-			mutate:  func(c *config.Config) { c.RedisURL = "://bad-url" },
-			wantErr: "invalid REDIS_URL",
-		},
-		{
-			name:    "invalid redis url scheme",
-			mutate:  func(c *config.Config) { c.RedisURL = "http://localhost:6379/0" },
-			wantErr: "invalid REDIS_URL scheme",
-		},
-		{
-			name:    "redis url missing host",
-			mutate:  func(c *config.Config) { c.RedisURL = "redis:///0" },
-			wantErr: "host cannot be empty",
-		},
-		{
-			name:    "non-positive rate by ip time window",
-			mutate:  func(c *config.Config) { c.RateByIPTimeWindow = 0 },
-			wantErr: "invalid RATE_BY_IP_TIME_WINDOW",
-		},
-		{
-			name:    "non-positive rate by ip max requests",
-			mutate:  func(c *config.Config) { c.RateByIPMaxRequests = -1 },
+			name:    "propagates rate-limit settings validation error",
+			mutate:  func(c *config.Config) { c.RateByIPMaxRequests = 0 },
 			wantErr: "invalid RATE_BY_IP_MAX_REQUESTS",
 		},
 		{
-			name:    "non-positive rate by ip blocked duration",
-			mutate:  func(c *config.Config) { c.RateByIPBlockedDuration = 0 },
-			wantErr: "invalid RATE_BY_IP_BLOCKED_DURATION",
-		},
-		{
-			name:    "non-positive default token ttl",
-			mutate:  func(c *config.Config) { c.DefaultTokenTTL = 0 },
-			wantErr: "invalid DEFAULT_TOKEN_TTL",
-		},
-		{
-			name:    "non-positive http read header timeout",
-			mutate:  func(c *config.Config) { c.HTTPReadHeaderTimeout = 0 },
-			wantErr: "invalid HTTP_READ_HEADER_TIMEOUT",
-		},
-		{
-			name:    "non-positive http read timeout",
+			name:    "propagates HTTP timeout validation error",
 			mutate:  func(c *config.Config) { c.HTTPReadTimeout = 0 },
 			wantErr: "invalid HTTP_READ_TIMEOUT",
-		},
-		{
-			name:    "non-positive http write timeout",
-			mutate:  func(c *config.Config) { c.HTTPWriteTimeout = 0 },
-			wantErr: "invalid HTTP_WRITE_TIMEOUT",
-		},
-		{
-			name:    "non-positive http idle timeout",
-			mutate:  func(c *config.Config) { c.HTTPIdleTimeout = 0 },
-			wantErr: "invalid HTTP_IDLE_TIMEOUT",
 		},
 	}
 

@@ -67,6 +67,20 @@ func TestPlaygroundEndpoints(t *testing.T) {
 				expectedBodySubstr: "buildCurlCommand",
 			},
 			{
+				name:               "thermometer.js served",
+				path:               "/assets/js/thermometer.js",
+				expectedStatus:     http.StatusOK,
+				expectedTypeSubstr: "javascript",
+				expectedBodySubstr: "createThermometerController",
+			},
+			{
+				name:               "dom.js served",
+				path:               "/assets/js/dom.js",
+				expectedStatus:     http.StatusOK,
+				expectedTypeSubstr: "javascript",
+				expectedBodySubstr: "buildStreamRow",
+			},
+			{
 				name:           "missing asset returns 404",
 				path:           "/assets/nonexistent.js",
 				expectedStatus: http.StatusNotFound,

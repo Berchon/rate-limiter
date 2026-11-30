@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Modular unit tests for helpers refactored in `OPT-08` across `internal/infra/config` (`config_internal_test.go`), `internal/business/usecase` (`buildDecision`, `buildAllowedDecision`, `buildRejectedDecision`, `ensureBlocked`), `internal/infra/http` (`durationOrDefault`, `resolveServerSettings`, `handleRateLimitExceeded`, `handleProtected`), and embedded playground scripts (`thermometer_test.mjs`, `dom_test.mjs`), plus integration endpoint assertions for `/assets/js/thermometer.js` and `/assets/js/dom.js`.
+
 ### Changed
 - Refactored overly long and multi-responsibility functions across configuration loading and validation (`internal/infra/config`), rate-limit decision construction (`internal/business/usecase`), HTTP server/middleware/routes (`internal/infra/http`), and embedded playground scripts (`internal/infra/http/playground/assets/js`) into smaller single-responsibility helpers without altering external contracts or behavior.
 

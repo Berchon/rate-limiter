@@ -372,93 +372,6 @@ func TestAllowRequest(t *testing.T) {
 			},
 		},
 		{
-			name:  "defaults ResetSeconds to RetryAfterSeconds when store omits ResetSeconds",
-			cfg:   defaultTestConfig(),
-			ip:    "10.0.0.6",
-			token: "",
-			store: &stubLimiterStore{
-				addRequestFn: func(_ context.Context, _ entity.LimiterKey, _ int64, _, _, _ int) (service.AddRequestResult, error) {
-					return service.AddRequestResult{
-						Allowed:           false,
-						Remaining:         0,
-						ResetSeconds:      0,
-						RetryAfterSeconds: 120,
-					}, nil
-				},
-			},
-			wantDecision: &entity.RateLimitDecision{
-				Allowed:           false,
-				Limit:             10,
-				Remaining:         0,
-				ResetSeconds:      120,
-				RetryAfterSeconds: 120,
-				Reason:            reasonLimitExceed,
-			},
-		},
-		{
-			name:  "calls Block when non-atomic store rejects without RetryAfterSeconds",
-			cfg:   defaultTestConfig(),
-			ip:    "10.0.0.7",
-			token: "",
-			store: &stubLimiterStore{
-				addRequestFn: func(_ context.Context, _ entity.LimiterKey, _ int64, _, _, _ int) (service.AddRequestResult, error) {
-					return service.AddRequestResult{
-						Allowed:           false,
-						Remaining:         0,
-						ResetSeconds:      60,
-						RetryAfterSeconds: 0,
-					}, nil
-				},
-				blockFn: func(_ context.Context, key entity.LimiterKey, durationSec int) error {
-					assert.Equal(t, "ip:10.0.0.7", key.String())
-					assert.Equal(t, 300, durationSec)
-					return nil
-				},
-			},
-			wantDecision: &entity.RateLimitDecision{
-				Allowed:           false,
-				Limit:             10,
-				Remaining:         0,
-				ResetSeconds:      300,
-				RetryAfterSeconds: 300,
-				Reason:            reasonLimitExceed,
-			},
-		},
-		{
-			name: "does not call Block when BlockedDurationSeconds is zero",
-			cfg: RateLimiterConfig{
-				IPMaxRequests:       10,
-				IPTimeWindowSec:     60,
-				IPBlockedDuration:   0,
-				EnableTokenLimiting: true,
-				DefaultTokenTTL:     3600,
-			},
-			ip:    "10.0.0.8",
-			token: "",
-			store: &stubLimiterStore{
-				addRequestFn: func(_ context.Context, _ entity.LimiterKey, _ int64, _, _, _ int) (service.AddRequestResult, error) {
-					return service.AddRequestResult{
-						Allowed:           false,
-						Remaining:         0,
-						ResetSeconds:      15,
-						RetryAfterSeconds: 0,
-					}, nil
-				},
-				blockFn: func(_ context.Context, _ entity.LimiterKey, _ int) error {
-					t.Fatal("Block should not be called when BlockedDurationSeconds is 0")
-					return nil
-				},
-			},
-			wantDecision: &entity.RateLimitDecision{
-				Allowed:           false,
-				Limit:             10,
-				Remaining:         0,
-				ResetSeconds:      15,
-				RetryAfterSeconds: 0,
-				Reason:            reasonLimitExceed,
-			},
-		},
-		{
 			name:  "wraps error when GetConfigByToken fails",
 			cfg:   defaultTestConfig(),
 			ip:    "10.0.0.9",
@@ -720,4 +633,250 @@ func TestAllowRequest_TokenNormalization(t *testing.T) {
 			assert.Equal(t, *entity.NewLimiterKey("ip", "192.0.2.2"), recordedKey, "header=%q", rawHeader)
 		}
 	})
+}
+
+func TestRateLimiterUseCase_buildDecision(t *testing.T) {
+	policy := resolvedPolicy{
+		key: *entity.NewLimiterKey(keyPrefixIP, "192.0.2.50"),
+		cfg: &entity.TokenConfig{
+			MaxRequests:            10,
+			TimeWindowSeconds:      60,
+			BlockedDurationSeconds: 120,
+		},
+	}
+
+	t.Run("dispatches allowed store result to buildAllowedDecision", func(t *testing.T) {
+		uc := &rateLimiterUseCase{logger: discardLogger()}
+		decision, err := uc.buildDecision(context.Background(), policy, service.AddRequestResult{
+			Allowed:      true,
+			Remaining:    4,
+			ResetSeconds: 25,
+		})
+		require.NoError(t, err)
+		assert.Equal(t, &entity.RateLimitDecision{
+			Allowed:           true,
+			Limit:             10,
+			Remaining:         4,
+			ResetSeconds:      25,
+			RetryAfterSeconds: 0,
+			Reason:            "",
+		}, decision)
+	})
+
+	t.Run("dispatches rejected store result to buildRejectedDecision", func(t *testing.T) {
+		uc := &rateLimiterUseCase{logger: discardLogger()}
+		decision, err := uc.buildDecision(context.Background(), policy, service.AddRequestResult{
+			Allowed:           false,
+			ResetSeconds:      120,
+			RetryAfterSeconds: 120,
+		})
+		require.NoError(t, err)
+		assert.Equal(t, &entity.RateLimitDecision{
+			Allowed:           false,
+			Limit:             10,
+			Remaining:         0,
+			ResetSeconds:      120,
+			RetryAfterSeconds: 120,
+			Reason:            reasonLimitExceed,
+		}, decision)
+	})
+}
+
+func TestRateLimiterUseCase_buildAllowedDecision(t *testing.T) {
+	var logBuf bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+
+	secretToken := "secret-allowed-token-999"
+	uc := &rateLimiterUseCase{logger: logger}
+	policy := resolvedPolicy{
+		key: *entity.NewLimiterKey(keyPrefixToken, secretToken),
+		cfg: &entity.TokenConfig{
+			Token:       secretToken,
+			MaxRequests: 25,
+		},
+	}
+
+	decision := uc.buildAllowedDecision(policy, service.AddRequestResult{
+		Allowed:      true,
+		Remaining:    24,
+		ResetSeconds: 30,
+	})
+
+	assert.Equal(t, &entity.RateLimitDecision{
+		Allowed:           true,
+		Limit:             25,
+		Remaining:         24,
+		ResetSeconds:      30,
+		RetryAfterSeconds: 0,
+		Reason:            "",
+	}, decision)
+	assert.Contains(t, logBuf.String(), "request allowed")
+	assert.Contains(t, logBuf.String(), "key_type=token")
+	assert.NotContains(t, logBuf.String(), secretToken)
+}
+
+func TestRateLimiterUseCase_buildRejectedDecision(t *testing.T) {
+	secretToken := "secret-rejected-token-999"
+	policy := resolvedPolicy{
+		key: *entity.NewLimiterKey(keyPrefixToken, secretToken),
+		cfg: &entity.TokenConfig{
+			Token:                  secretToken,
+			MaxRequests:            15,
+			BlockedDurationSeconds: 90,
+		},
+	}
+
+	t.Run("builds rejected decision and logs without leaking raw token", func(t *testing.T) {
+		var logBuf bytes.Buffer
+		logger := slog.New(slog.NewTextHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+		uc := &rateLimiterUseCase{logger: logger}
+
+		decision, err := uc.buildRejectedDecision(context.Background(), policy, service.AddRequestResult{
+			Allowed:           false,
+			ResetSeconds:      90,
+			RetryAfterSeconds: 90,
+		})
+		require.NoError(t, err)
+		assert.Equal(t, &entity.RateLimitDecision{
+			Allowed:           false,
+			Limit:             15,
+			Remaining:         0,
+			ResetSeconds:      90,
+			RetryAfterSeconds: 90,
+			Reason:            reasonLimitExceed,
+		}, decision)
+		assert.Contains(t, logBuf.String(), "request rejected: rate limit exceeded")
+		assert.Contains(t, logBuf.String(), "key_type=token")
+		assert.Contains(t, logBuf.String(), "retry_after_sec=90")
+		assert.NotContains(t, logBuf.String(), secretToken)
+	})
+
+	t.Run("propagates error when ensureBlocked fails", func(t *testing.T) {
+		blockErr := errors.New("redis write timeout")
+		uc := &rateLimiterUseCase{
+			store: &stubLimiterStore{
+				blockFn: func(_ context.Context, _ entity.LimiterKey, _ int) error {
+					return blockErr
+				},
+			},
+			logger: discardLogger(),
+		}
+
+		decision, err := uc.buildRejectedDecision(context.Background(), policy, service.AddRequestResult{
+			Allowed:           false,
+			RetryAfterSeconds: 0,
+		})
+		require.Error(t, err)
+		assert.ErrorIs(t, err, blockErr)
+		assert.ErrorContains(t, err, "applying block")
+		assert.Nil(t, decision)
+	})
+}
+
+func TestRateLimiterUseCase_ensureBlocked(t *testing.T) {
+	blockErr := errors.New("store unavailable")
+	key := *entity.NewLimiterKey(keyPrefixIP, "192.0.2.60")
+
+	tests := []struct {
+		name            string
+		blockedDuration int
+		result          service.AddRequestResult
+		blockErr        error
+		wantBlockCalled bool
+		wantRetryAfter  int
+		wantResetSec    int64
+		wantErrTarget   error
+	}{
+		{
+			name:            "uses store retry-after and positive reset without calling Block",
+			blockedDuration: 300,
+			result:          service.AddRequestResult{ResetSeconds: 180, RetryAfterSeconds: 120},
+			wantBlockCalled: false,
+			wantRetryAfter:  120,
+			wantResetSec:    180,
+		},
+		{
+			name:            "defaults zero ResetSeconds to RetryAfterSeconds",
+			blockedDuration: 300,
+			result:          service.AddRequestResult{ResetSeconds: 0, RetryAfterSeconds: 120},
+			wantBlockCalled: false,
+			wantRetryAfter:  120,
+			wantResetSec:    120,
+		},
+		{
+			name:            "defaults negative ResetSeconds to RetryAfterSeconds",
+			blockedDuration: 300,
+			result:          service.AddRequestResult{ResetSeconds: -10, RetryAfterSeconds: 75},
+			wantBlockCalled: false,
+			wantRetryAfter:  75,
+			wantResetSec:    75,
+		},
+		{
+			name:            "calls store Block when store omits RetryAfterSeconds and BlockedDurationSeconds is positive",
+			blockedDuration: 300,
+			result:          service.AddRequestResult{ResetSeconds: 60, RetryAfterSeconds: 0},
+			wantBlockCalled: true,
+			wantRetryAfter:  300,
+			wantResetSec:    300,
+		},
+		{
+			name:            "skips store Block when BlockedDurationSeconds is zero",
+			blockedDuration: 0,
+			result:          service.AddRequestResult{ResetSeconds: 15, RetryAfterSeconds: 0},
+			wantBlockCalled: false,
+			wantRetryAfter:  0,
+			wantResetSec:    15,
+		},
+		{
+			name:            "skips store Block when BlockedDurationSeconds is negative",
+			blockedDuration: -5,
+			result:          service.AddRequestResult{ResetSeconds: 20, RetryAfterSeconds: 0},
+			wantBlockCalled: false,
+			wantRetryAfter:  0,
+			wantResetSec:    20,
+		},
+		{
+			name:            "wraps error when store Block fails",
+			blockedDuration: 60,
+			result:          service.AddRequestResult{ResetSeconds: 10, RetryAfterSeconds: 0},
+			blockErr:        blockErr,
+			wantBlockCalled: true,
+			wantErrTarget:   blockErr,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			blockCalled := false
+			store := &stubLimiterStore{
+				blockFn: func(_ context.Context, gotKey entity.LimiterKey, durationSec int) error {
+					blockCalled = true
+					assert.Equal(t, key, gotKey)
+					assert.Equal(t, tc.blockedDuration, durationSec)
+					return tc.blockErr
+				},
+			}
+			uc := &rateLimiterUseCase{store: store, logger: discardLogger()}
+			policy := resolvedPolicy{
+				key: key,
+				cfg: &entity.TokenConfig{BlockedDurationSeconds: tc.blockedDuration},
+			}
+
+			retryAfter, resetSec, err := uc.ensureBlocked(context.Background(), policy, tc.result)
+			assert.Equal(t, tc.wantBlockCalled, blockCalled)
+
+			if tc.wantErrTarget != nil {
+				require.Error(t, err)
+				assert.ErrorIs(t, err, tc.wantErrTarget)
+				assert.ErrorContains(t, err, "applying block")
+				assert.Zero(t, retryAfter)
+				assert.Zero(t, resetSec)
+				return
+			}
+
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantRetryAfter, retryAfter)
+			assert.Equal(t, tc.wantResetSec, resetSec)
+		})
+	}
 }
