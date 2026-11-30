@@ -119,6 +119,9 @@ func TestStoreContract(t *testing.T) {
 
 				assert.Error(t, store.SaveTokenConfig(ctx, nil))
 				assert.Error(t, store.SaveTokenConfig(ctx, entity.NewTokenConfig("", 5, 5, 5, 5)))
+				assert.Error(t, store.SaveTokenConfig(ctx, entity.NewTokenConfig("zero-max", 5, 0, 5, 5)))
+				assert.Error(t, store.SaveTokenConfig(ctx, entity.NewTokenConfig("zero-win", 0, 5, 5, 5)))
+				assert.Error(t, store.SaveTokenConfig(ctx, entity.NewTokenConfig("neg-block", 5, 5, -1, 5)))
 				assert.Error(t, store.SaveTokenConfig(ctx, entity.NewTokenConfig("zero-ttl", 5, 5, 5, 0)))
 				assert.Error(t, store.Block(ctx, emptyKey, 5))
 				assert.Error(t, store.Block(ctx, key, 0))
@@ -141,7 +144,10 @@ func TestStoreContract(t *testing.T) {
 				cancel()
 
 				_, err := store.AddRequest(cancelled, key, time.Now().UnixMilli(), 5, 5, 5)
-				assert.Error(t, err)
+				assert.ErrorIs(t, err, context.Canceled)
+
+				_, err = store.GetConfigByToken(cancelled, "")
+				assert.ErrorIs(t, err, context.Canceled)
 			})
 		})
 	}
@@ -183,6 +189,11 @@ func TestUseCaseIsBlocked(t *testing.T) {
 			require.NoError(t, err)
 			assert.True(t, blocked)
 			assert.Positive(t, remaining)
+
+			for _, params := range [][4]int{{0, 5, 5, 10}, {5, 0, 5, 10}, {5, 5, -1, 10}} {
+				_, err = uc.CreateToken(ctx, params[0], params[1], params[2], params[3])
+				assert.Error(t, err, "params %v", params)
+			}
 		})
 	}
 }

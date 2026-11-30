@@ -8,12 +8,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Business-rule, boundary, concurrency, and helper-level unit test coverage across `internal/business/entity`, `internal/business/usecase`, `internal/infra/storage`, and `internal/infra/redis` (`OPT-11a`), including `limiter_store_test.go` for real-store concurrency and Redis orphan-block recovery, plus direct tests for `validateTokenPolicy`, `resolvePolicy`, `checkBlocked`, `insertSortedTimestamp`, `pruneExpiredTimestamps`, `slidingResetSeconds`, and `generateNonce`.
 - Modular unit tests for helpers refactored in `OPT-08` across `internal/infra/config` (`config_internal_test.go`), `internal/business/usecase` (`buildDecision`, `buildAllowedDecision`, `buildRejectedDecision`, `ensureBlocked`), `internal/infra/http` (`durationOrDefault`, `resolveServerSettings`, `handleRateLimitExceeded`, `handleProtected`), and embedded playground scripts (`thermometer_test.mjs`, `dom_test.mjs`), plus integration endpoint assertions for `/assets/js/thermometer.js` and `/assets/js/dom.js`.
 
 ### Changed
+- Removed tautological `internal/business/entity/rate_limit_decision_test.go`, deduplicated overlapping orchestration tests in `internal/business/usecase/limiter_test.go`, and relocated shared `AddRequest` validation tests to `internal/infra/redis/redis_store_test.go` (`OPT-11a`).
 - Completed full English-language audit across Go source, tests, Lua scripts, embedded playground assets, shell scripts, API collections, hooks, and CI/container configurations (`OPT-09`), confirming only `README.md` (deferred to `T15`) contains Portuguese text.
 - Audited and standardized Go comments across all packages (`OPT-10`), adding the missing `Package integration` comment in `tests/integration/helpers_test.go`, removing redundant struct/inline comments in `internal/business/entity/token_config.go`, `internal/infra/config/config.go`, `.golangci.yml`, and unit/integration test files while preserving non-obvious invariant and rationale comments.
 - Refactored overly long and multi-responsibility functions across configuration loading and validation (`internal/infra/config`), rate-limit decision construction (`internal/business/usecase`), HTTP server/middleware/routes (`internal/infra/http`), and embedded playground scripts (`internal/infra/http/playground/assets/js`) into smaller single-responsibility helpers without altering external contracts or behavior.
+
+### Fixed
+- Delegated orphan `:blocked` keys without TTL (`RemainingSeconds <= 0`) from `RateLimiterUseCase.checkBlocked` to `store.AddRequest` so Redis Lua scripts atomically heal or delete stale blocks instead of locking keys permanently (`OPT-11a`).
+- Validated positive `TimeWindowSeconds`, positive `MaxRequests`, non-negative `BlockedDurationSeconds`, and positive `TokenTTLSeconds` in `RateLimiterUseCase.CreateToken` and both store implementations, while persisting canonical normalized token IDs (`OPT-11a`).
+- Cleared active rate-limit window state (`:count`/`:log` and in-memory strategy state) inside explicit `Block()` calls in both Redis and in-memory stores to prevent re-block loops when `timeWindowSec > blockedDuration`, and aligned `redis.Store.GetConfigByToken` context checks and `parseAddRequestResult` range validation (`OPT-11a`).
+- Clamped `fixedWindowStrategy.record` reset seconds and preserved sorted timestamp ordering in `slidingWindowStrategy.record` on backwards clock jumps, guarding against `maxRequests <= 0` (`OPT-11a`).
 
 ## [0.5.0] - 2026-11-29
 
