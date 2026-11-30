@@ -129,7 +129,6 @@ func TestInMemoryStore_TokenConfig_LifecycleAndLazyExpiration(t *testing.T) {
 			require.NoError(t, store.SaveTokenConfig(ctx, cfg))
 		}
 
-		// Saving 50 tokens must not spawn sleeping goroutines.
 		assert.LessOrEqual(t, runtime.NumGoroutine(), beforeGoroutines+2)
 
 		clock.Advance(14 * time.Second)
@@ -249,7 +248,6 @@ func TestInMemoryStore_BlockAndIsBlocked(t *testing.T) {
 	store.mu.Unlock()
 	assert.False(t, stillPresent)
 
-	// Validation errors.
 	require.Error(t, store.Block(ctx, entity.LimiterKey{}, 10))
 	require.Error(t, store.Block(ctx, key, 0))
 	require.Error(t, store.Block(ctx, key, -5))

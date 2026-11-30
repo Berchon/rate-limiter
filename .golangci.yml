@@ -19,7 +19,6 @@ linters:
     paths:
       - ".*_mock\\.go$"
       - "internal/business/usecase/mock"
-      # Temporary progressive exclusions for legacy packages refactored in Phase 2 (T07-T14)
       - "tests/integration/"
 
 formatters:

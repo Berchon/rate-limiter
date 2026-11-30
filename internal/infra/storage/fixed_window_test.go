@@ -82,7 +82,6 @@ func TestInMemoryStore_FixedWindow_AddRequest(t *testing.T) {
 		assert.Equal(t, int64(15), res2.ResetSeconds)
 		assert.Equal(t, 15, res2.RetryAfterSeconds)
 
-		// Past the 5s window, key must remain blocked (9s left).
 		clock.Advance(6 * time.Second)
 		res3, err := store.AddRequest(ctx, key, 0, 1, 5, 15)
 		require.NoError(t, err)
@@ -90,7 +89,6 @@ func TestInMemoryStore_FixedWindow_AddRequest(t *testing.T) {
 		assert.Equal(t, int64(9), res3.ResetSeconds)
 		assert.Equal(t, 9, res3.RetryAfterSeconds)
 
-		// Past the 15s block, expired block is evicted lazily and request is allowed.
 		clock.Advance(9 * time.Second)
 		res4, err := store.AddRequest(ctx, key, 0, 1, 5, 15)
 		require.NoError(t, err)
@@ -125,7 +123,6 @@ func TestInMemoryStore_FixedWindow_AddRequest(t *testing.T) {
 		store.mu.Unlock()
 		assert.False(t, counterStillPresent)
 
-		// 500ms remaining must ceil to 1s.
 		clock.Advance(4500 * time.Millisecond)
 		res, err = store.AddRequest(ctx, key, 0, 2, 30, 5)
 		require.NoError(t, err)
@@ -133,7 +130,6 @@ func TestInMemoryStore_FixedWindow_AddRequest(t *testing.T) {
 		assert.Equal(t, int64(1), res.ResetSeconds)
 		assert.Equal(t, 1, res.RetryAfterSeconds)
 
-		// After block expires (still inside original 30s window), fresh window must allow requests.
 		clock.Advance(500 * time.Millisecond)
 		res, err = store.AddRequest(ctx, key, 0, 2, 30, 5)
 		require.NoError(t, err)

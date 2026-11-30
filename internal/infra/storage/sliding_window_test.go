@@ -25,7 +25,6 @@ func TestInMemoryStore_SlidingWindow_AddRequest(t *testing.T) {
 		store, clock := newSlidingTestStore(t)
 		key := *entity.NewLimiterKey("ip", "192.168.10.1")
 
-		// Window = 10s, max = 2, no explicit block.
 		res, err := store.AddRequest(ctx, key, 0, 2, 10, 0)
 		require.NoError(t, err)
 		assert.True(t, res.Allowed)
@@ -33,7 +32,6 @@ func TestInMemoryStore_SlidingWindow_AddRequest(t *testing.T) {
 		assert.Equal(t, int64(10), res.ResetSeconds)
 		assert.Equal(t, 0, res.RetryAfterSeconds)
 
-		// Second request at t = +9.0s.
 		clock.Advance(9 * time.Second)
 		res, err = store.AddRequest(ctx, key, 0, 2, 10, 0)
 		require.NoError(t, err)
@@ -41,7 +39,6 @@ func TestInMemoryStore_SlidingWindow_AddRequest(t *testing.T) {
 		assert.Equal(t, 0, res.Remaining)
 		assert.Equal(t, int64(1), res.ResetSeconds)
 
-		// Third request at t = +9.5s is rejected; oldest (t = 0) expires in 500ms -> 1s.
 		clock.Advance(500 * time.Millisecond)
 		res, err = store.AddRequest(ctx, key, 0, 2, 10, 0)
 		require.NoError(t, err)
@@ -50,7 +47,6 @@ func TestInMemoryStore_SlidingWindow_AddRequest(t *testing.T) {
 		assert.Equal(t, int64(1), res.ResetSeconds)
 		assert.Equal(t, 1, res.RetryAfterSeconds)
 
-		// At t = +10.0s, request from t = 0 slides out while t = +9.0s remains active.
 		clock.Advance(500 * time.Millisecond)
 		res, err = store.AddRequest(ctx, key, 0, 2, 10, 0)
 		require.NoError(t, err)
@@ -58,7 +54,6 @@ func TestInMemoryStore_SlidingWindow_AddRequest(t *testing.T) {
 		assert.Equal(t, 0, res.Remaining)
 		assert.Equal(t, int64(9), res.ResetSeconds)
 
-		// At t = +10.5s, both t = +9.0s and t = +10.0s are inside the rolling window -> denied.
 		clock.Advance(500 * time.Millisecond)
 		res, err = store.AddRequest(ctx, key, 0, 2, 10, 0)
 		require.NoError(t, err)
@@ -67,7 +62,6 @@ func TestInMemoryStore_SlidingWindow_AddRequest(t *testing.T) {
 		assert.Equal(t, int64(9), res.ResetSeconds)
 		assert.Equal(t, 9, res.RetryAfterSeconds)
 
-		// At t = +19.0s, request from t = +9.0s slides out -> allowed again.
 		clock.Advance(8500 * time.Millisecond)
 		res, err = store.AddRequest(ctx, key, 0, 2, 10, 0)
 		require.NoError(t, err)
@@ -80,7 +74,6 @@ func TestInMemoryStore_SlidingWindow_AddRequest(t *testing.T) {
 		store, clock := newSlidingTestStore(t)
 		key := *entity.NewLimiterKey("ip", "192.168.10.2")
 
-		// Window (30s) longer than block (5s).
 		for range 2 {
 			res, err := store.AddRequest(ctx, key, 0, 2, 30, 5)
 			require.NoError(t, err)
@@ -98,14 +91,12 @@ func TestInMemoryStore_SlidingWindow_AddRequest(t *testing.T) {
 		store.mu.Unlock()
 		assert.False(t, hasLog)
 
-		// 500ms left must ceil to 1s.
 		clock.Advance(4500 * time.Millisecond)
 		res, err = store.AddRequest(ctx, key, 0, 2, 30, 5)
 		require.NoError(t, err)
 		assert.False(t, res.Allowed)
 		assert.Equal(t, 1, res.RetryAfterSeconds)
 
-		// After block expires, key starts fresh without re-blocking.
 		clock.Advance(500 * time.Millisecond)
 		res, err = store.AddRequest(ctx, key, 0, 2, 30, 5)
 		require.NoError(t, err)
@@ -141,7 +132,6 @@ func TestInMemoryStore_SlidingWindow_AddRequest(t *testing.T) {
 		store, clock := newSlidingTestStore(t)
 		key := *entity.NewLimiterKey("ip", "192.168.10.13")
 
-		// window=5s, block=15s
 		res, err := store.AddRequest(ctx, key, 0, 1, 5, 15)
 		require.NoError(t, err)
 		assert.True(t, res.Allowed)
@@ -151,7 +141,6 @@ func TestInMemoryStore_SlidingWindow_AddRequest(t *testing.T) {
 		assert.False(t, res.Allowed)
 		assert.Equal(t, 15, res.RetryAfterSeconds)
 
-		// Past the 5s window, key must remain blocked (9s left).
 		clock.Advance(6 * time.Second)
 		res, err = store.AddRequest(ctx, key, 0, 1, 5, 15)
 		require.NoError(t, err)
@@ -159,7 +148,6 @@ func TestInMemoryStore_SlidingWindow_AddRequest(t *testing.T) {
 		assert.Equal(t, 9, res.RetryAfterSeconds)
 		assert.Equal(t, int64(9), res.ResetSeconds)
 
-		// Past the 15s block duration, key is unblocked.
 		clock.Advance(9 * time.Second)
 		res, err = store.AddRequest(ctx, key, 0, 1, 5, 15)
 		require.NoError(t, err)
@@ -171,12 +159,10 @@ func TestInMemoryStore_SlidingWindow_AddRequest(t *testing.T) {
 		store, clock := newSlidingTestStore(t)
 		key := *entity.NewLimiterKey("ip", "192.168.10.14")
 
-		// Window=10s, max=1, blockedDuration=0.
 		res, err := store.AddRequest(ctx, key, 0, 1, 10, 0)
 		require.NoError(t, err)
 		assert.True(t, res.Allowed)
 
-		// Repeated retries must be denied without extending the window.
 		clock.Advance(5 * time.Second)
 		for expectedRetry := 5; expectedRetry >= 1; expectedRetry-- {
 			res, err = store.AddRequest(ctx, key, 0, 1, 10, 0)
@@ -186,7 +172,6 @@ func TestInMemoryStore_SlidingWindow_AddRequest(t *testing.T) {
 			clock.Advance(1 * time.Second)
 		}
 
-		// At t=10s, the single allowed request at t=0 has aged out so the next request succeeds.
 		res, err = store.AddRequest(ctx, key, 0, 1, 10, 0)
 		require.NoError(t, err)
 		assert.True(t, res.Allowed)
@@ -207,7 +192,6 @@ func TestInMemoryStore_SlidingWindow_AddRequest(t *testing.T) {
 		require.NoError(t, err)
 		assert.True(t, res.Allowed)
 
-		// Advance past the 10s window so all prior entries are pruned.
 		clock.Advance(13 * time.Second)
 		res, err = store.AddRequest(ctx, key, 0, 2, 10, 0)
 		require.NoError(t, err)
