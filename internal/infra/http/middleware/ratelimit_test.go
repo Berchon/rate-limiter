@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	stdhttp "net/http"
@@ -78,12 +79,16 @@ func TestRateLimitMiddleware_Handle(t *testing.T) {
 			wantResetHeader:  "60",
 		},
 		{
-			name:               "blocks request with 429, rate-limit headers, Retry-After, and exact JSON error",
+			name:               "blocks request with 429, rate-limit headers, Retry-After, and exact JSON error without leaking API_KEY",
 			remoteAddr:         "1.2.3.4:12345",
+			apiKey:             "secret-token-429",
 			expectedIP:         "1.2.3.4",
+			expectedToken:      "secret-token-429",
 			decision:           &entity.RateLimitDecision{Allowed: false, Limit: 10, Remaining: 0, ResetSeconds: 30, RetryAfterSeconds: 300, Reason: "rate limit exceeded"},
 			wantStatus:         stdhttp.StatusTooManyRequests,
 			wantErrorMessage:   expectedExceededError,
+			wantLogLevel:       "WARN",
+			wantLogContains:    "request rate limited",
 			wantLimitHeader:    "10",
 			wantRemainHeader:   "0",
 			wantResetHeader:    "30",
@@ -91,9 +96,11 @@ func TestRateLimitMiddleware_Handle(t *testing.T) {
 			wantRetryAfterSeen: true,
 		},
 		{
-			name:             "returns 503 fail-closed when limiter returns error",
+			name:             "returns 503 fail-closed when limiter returns error without leaking API_KEY",
 			remoteAddr:       "1.2.3.4:12345",
+			apiKey:           "secret-token-503-err",
 			expectedIP:       "1.2.3.4",
+			expectedToken:    "secret-token-503-err",
 			limiterErr:       assert.AnError,
 			wantStatus:       stdhttp.StatusServiceUnavailable,
 			wantErrorMessage: expectedUnavailableError,
@@ -101,9 +108,11 @@ func TestRateLimitMiddleware_Handle(t *testing.T) {
 			wantLogContains:  "rate limit evaluation failed",
 		},
 		{
-			name:             "returns 503 fail-closed when limiter returns nil decision",
+			name:             "returns 503 fail-closed when limiter returns nil decision without leaking API_KEY",
 			remoteAddr:       "1.2.3.4:12345",
+			apiKey:           "secret-token-503-nil",
 			expectedIP:       "1.2.3.4",
+			expectedToken:    "secret-token-503-nil",
 			decision:         nil,
 			wantStatus:       stdhttp.StatusServiceUnavailable,
 			wantErrorMessage: expectedUnavailableError,
@@ -137,10 +146,10 @@ func TestRateLimitMiddleware_Handle(t *testing.T) {
 			wantLogContains: "rate limiter unavailable, allowing request (fail-open)",
 		},
 		{
-			name:             "extracts and trims first valid IP from X-Forwarded-For",
+			name:             "forwards canonicalized IP from X-Forwarded-For to limiter",
 			remoteAddr:       "10.0.0.1:8080",
-			xForwardedFor:    "  5.6.7.8  , 9.10.11.12",
-			expectedIP:       "5.6.7.8",
+			xForwardedFor:    "  2001:0DB8::1  , 9.10.11.12",
+			expectedIP:       "2001:db8::1",
 			decision:         &entity.RateLimitDecision{Allowed: true, Limit: 5, Remaining: 4, ResetSeconds: 1},
 			wantStatus:       stdhttp.StatusOK,
 			wantNextCalled:   true,
@@ -150,34 +159,9 @@ func TestRateLimitMiddleware_Handle(t *testing.T) {
 			wantResetHeader:  "1",
 		},
 		{
-			name:             "falls back to RemoteAddr when X-Forwarded-For is invalid",
+			name:             "falls back to default logger when logger is nil",
 			remoteAddr:       "10.0.0.1:8080",
-			xForwardedFor:    "not-an-ip, 9.10.11.12",
 			expectedIP:       "10.0.0.1",
-			decision:         &entity.RateLimitDecision{Allowed: true, Limit: 5, Remaining: 4, ResetSeconds: 1},
-			wantStatus:       stdhttp.StatusOK,
-			wantNextCalled:   true,
-			wantBody:         "ok",
-			wantLimitHeader:  "5",
-			wantRemainHeader: "4",
-			wantResetHeader:  "1",
-		},
-		{
-			name:             "extracts IPv6 address from RemoteAddr with port",
-			remoteAddr:       "[::1]:54321",
-			expectedIP:       "::1",
-			decision:         &entity.RateLimitDecision{Allowed: true, Limit: 5, Remaining: 4, ResetSeconds: 1},
-			wantStatus:       stdhttp.StatusOK,
-			wantNextCalled:   true,
-			wantBody:         "ok",
-			wantLimitHeader:  "5",
-			wantRemainHeader: "4",
-			wantResetHeader:  "1",
-		},
-		{
-			name:             "handles RemoteAddr without port gracefully",
-			remoteAddr:       "malformed",
-			expectedIP:       "malformed",
 			decision:         &entity.RateLimitDecision{Allowed: true, Limit: 5, Remaining: 4, ResetSeconds: 1},
 			wantStatus:       stdhttp.StatusOK,
 			wantNextCalled:   true,
@@ -335,4 +319,225 @@ func TestRateLimitMiddleware_handleRateLimitExceeded(t *testing.T) {
 			assert.Equal(t, float64(tc.decision.RetryAfterSeconds), logEntry["retry_after_sec"])
 		})
 	}
+}
+
+func TestRateLimitMiddleware_APIKeyHeaderNormalizationAndCaseInsensitivity(t *testing.T) {
+	t.Run("reads lowercase api_key header case-insensitively", func(t *testing.T) {
+		limiter := usecaseMock.NewMockRateLimiterUseCase(t)
+		limiter.EXPECT().
+			AllowRequest(mock.Anything, "1.2.3.4", "lower-key", mock.Anything).
+			Return(&entity.RateLimitDecision{Allowed: true, Limit: 5, Remaining: 4, ResetSeconds: 10}, nil).
+			Once()
+
+		mw := NewRateLimitMiddleware(limiter, false, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		req := httptest.NewRequest(stdhttp.MethodGet, "/protected", nil)
+		req.RemoteAddr = "1.2.3.4:1234"
+		req.Header.Set("api_key", "lower-key")
+
+		rr, _, nextCalled := executeMiddlewareRequest(mw, req)
+		assert.Equal(t, stdhttp.StatusOK, rr.Code)
+		assert.True(t, nextCalled)
+	})
+
+	t.Run("logs has_token=false when API_KEY is whitespace-only or prefix-only", func(t *testing.T) {
+		for _, rawKey := range []string{"   ", "  token:  "} {
+			var logBuf bytes.Buffer
+			limiter := usecaseMock.NewMockRateLimiterUseCase(t)
+			limiter.EXPECT().
+				AllowRequest(mock.Anything, "1.2.3.4", rawKey, mock.Anything).
+				Return(&entity.RateLimitDecision{Allowed: false, Limit: 2, Remaining: 0, ResetSeconds: 5, RetryAfterSeconds: 5, Reason: "rate limit exceeded"}, nil).
+				Once()
+
+			mw := NewRateLimitMiddleware(limiter, false, slog.New(slog.NewJSONHandler(&logBuf, nil)))
+			req := httptest.NewRequest(stdhttp.MethodGet, "/protected", nil)
+			req.RemoteAddr = "1.2.3.4:1234"
+			req.Header.Set("API_KEY", rawKey)
+
+			rr, _, _ := executeMiddlewareRequest(mw, req)
+			require.Equal(t, stdhttp.StatusTooManyRequests, rr.Code)
+
+			var logEntry map[string]any
+			require.NoError(t, json.Unmarshal(logBuf.Bytes(), &logEntry))
+			assert.Equal(t, false, logEntry["has_token"], "rawKey=%q", rawKey)
+		}
+	})
+}
+
+func TestExtractClientIP(t *testing.T) {
+	tests := []struct {
+		name       string
+		remoteAddr string
+		xffHeaders []string
+		xRealIP    string
+		want       string
+	}{
+		{name: "single IPv4 in X-Forwarded-For", remoteAddr: "10.0.0.1:8080", xffHeaders: []string{"5.6.7.8"}, want: "5.6.7.8"},
+		{name: "first valid IPv4 in comma-separated XFF", remoteAddr: "10.0.0.1:8080", xffHeaders: []string{"  5.6.7.8  , 9.10.11.12"}, want: "5.6.7.8"},
+		{name: "canonicalizes non-canonical IPv6 in XFF", remoteAddr: "10.0.0.1:8080", xffHeaders: []string{"2001:0DB8::0001, 10.0.0.2"}, want: "2001:db8::1"},
+		{name: "multiple X-Forwarded-For headers use first header", remoteAddr: "10.0.0.1:8080", xffHeaders: []string{"198.51.100.1", "203.0.113.2"}, want: "198.51.100.1"},
+		{name: "invalid first hop in XFF falls back to RemoteAddr", remoteAddr: "10.0.0.1:8080", xffHeaders: []string{"not-an-ip, 9.10.11.12"}, want: "10.0.0.1"},
+		{name: "IP with port in XFF falls back to RemoteAddr", remoteAddr: "10.0.0.1:8080", xffHeaders: []string{"5.6.7.8:1234"}, want: "10.0.0.1"},
+		{name: "leading comma in XFF falls back to RemoteAddr", remoteAddr: "10.0.0.1:8080", xffHeaders: []string{", 5.6.7.8"}, want: "10.0.0.1"},
+		{name: "whitespace-only XFF falls back to RemoteAddr", remoteAddr: "10.0.0.1:8080", xffHeaders: []string{"   "}, want: "10.0.0.1"},
+		{name: "ignores X-Real-IP and uses RemoteAddr", remoteAddr: "10.0.0.1:8080", xRealIP: "198.51.100.9", want: "10.0.0.1"},
+		{name: "extracts IPv6 loopback from RemoteAddr with port", remoteAddr: "[::1]:54321", want: "::1"},
+		{name: "canonicalizes non-canonical IPv6 in RemoteAddr with port", remoteAddr: "[2001:0DB8::1]:54321", want: "2001:db8::1"},
+		{name: "bare IPv4 RemoteAddr without port", remoteAddr: "192.0.2.1", want: "192.0.2.1"},
+		{name: "bare non-canonical IPv6 RemoteAddr without port", remoteAddr: "2001:0DB8::1", want: "2001:db8::1"},
+		{name: "malformed RemoteAddr returned as-is", remoteAddr: "malformed", want: "malformed"},
+		{name: "empty RemoteAddr returns empty string", remoteAddr: "", want: ""},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(stdhttp.MethodGet, "/protected", nil)
+			req.RemoteAddr = tc.remoteAddr
+			for _, h := range tc.xffHeaders {
+				req.Header.Add("X-Forwarded-For", h)
+			}
+			if tc.xRealIP != "" {
+				req.Header.Set("X-Real-IP", tc.xRealIP)
+			}
+
+			assert.Equal(t, tc.want, extractClientIP(req))
+		})
+	}
+}
+
+func TestRateLimitMiddleware_handleEvaluationFailure(t *testing.T) {
+	tests := []struct {
+		name           string
+		failOpen       bool
+		reason         string
+		err            error
+		wantStatus     int
+		wantNextCalled bool
+		wantLevel      string
+		wantMsg        string
+		wantErrorField bool
+		wantReasonAttr bool
+	}{
+		{
+			name:           "fail-closed logs ERROR with error field",
+			failOpen:       false,
+			reason:         "rate limit evaluation failed",
+			err:            errors.New("redis down"),
+			wantStatus:     stdhttp.StatusServiceUnavailable,
+			wantLevel:      "ERROR",
+			wantMsg:        "rate limit evaluation failed",
+			wantErrorField: true,
+		},
+		{
+			name:           "fail-closed with nil error omits error field",
+			failOpen:       false,
+			reason:         "rate limit decision is nil",
+			err:            nil,
+			wantStatus:     stdhttp.StatusServiceUnavailable,
+			wantLevel:      "ERROR",
+			wantMsg:        "rate limit decision is nil",
+			wantErrorField: false,
+		},
+		{
+			name:           "fail-open logs WARN with reason and error and calls next",
+			failOpen:       true,
+			reason:         "rate limit evaluation failed",
+			err:            errors.New("redis down"),
+			wantStatus:     stdhttp.StatusOK,
+			wantNextCalled: true,
+			wantLevel:      "WARN",
+			wantMsg:        "rate limiter unavailable, allowing request (fail-open)",
+			wantErrorField: true,
+			wantReasonAttr: true,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var logBuf bytes.Buffer
+			mw := &rateLimitMiddleware{
+				failOpen: tc.failOpen,
+				logger:   slog.New(slog.NewJSONHandler(&logBuf, nil)),
+			}
+
+			rr := httptest.NewRecorder()
+			req := httptest.NewRequest(stdhttp.MethodGet, "/protected", nil)
+			nextCalled := false
+			next := stdhttp.HandlerFunc(func(w stdhttp.ResponseWriter, _ *stdhttp.Request) {
+				nextCalled = true
+				w.WriteHeader(stdhttp.StatusOK)
+			})
+
+			mw.handleEvaluationFailure(rr, req, next, "192.0.2.50", true, tc.reason, tc.err)
+
+			assert.Equal(t, tc.wantStatus, rr.Code)
+			assert.Equal(t, tc.wantNextCalled, nextCalled)
+
+			var entry map[string]any
+			require.NoError(t, json.Unmarshal(logBuf.Bytes(), &entry))
+			assert.Equal(t, tc.wantLevel, entry["level"])
+			assert.Equal(t, tc.wantMsg, entry["msg"])
+			assert.Equal(t, "192.0.2.50", entry["ip"])
+			assert.Equal(t, true, entry["has_token"])
+
+			_, hasErr := entry["error"]
+			assert.Equal(t, tc.wantErrorField, hasErr)
+
+			if tc.wantReasonAttr {
+				assert.Equal(t, tc.reason, entry["reason"])
+			}
+		})
+	}
+}
+
+type failingWriteResponseWriter struct {
+	header     stdhttp.Header
+	statusCode int
+}
+
+func (w *failingWriteResponseWriter) Header() stdhttp.Header {
+	if w.header == nil {
+		w.header = make(stdhttp.Header)
+	}
+	return w.header
+}
+
+func (w *failingWriteResponseWriter) WriteHeader(code int) {
+	w.statusCode = code
+}
+
+func (w *failingWriteResponseWriter) Write([]byte) (int, error) {
+	return 0, errors.New("broken pipe")
+}
+
+func TestWriteJSONErrorHelpers(t *testing.T) {
+	t.Run("WriteRateLimitExceeded writes 429 JSON error", func(t *testing.T) {
+		rr := httptest.NewRecorder()
+		WriteRateLimitExceeded(rr)
+
+		assert.Equal(t, stdhttp.StatusTooManyRequests, rr.Code)
+		assert.Equal(t, "application/json", rr.Header().Get("Content-Type"))
+		var payload map[string]string
+		require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &payload))
+		assert.Equal(t, expectedExceededError, payload["error"])
+	})
+
+	t.Run("WriteServiceUnavailable writes 503 JSON error", func(t *testing.T) {
+		rr := httptest.NewRecorder()
+		WriteServiceUnavailable(rr)
+
+		assert.Equal(t, stdhttp.StatusServiceUnavailable, rr.Code)
+		assert.Equal(t, "application/json", rr.Header().Get("Content-Type"))
+		var payload map[string]string
+		require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &payload))
+		assert.Equal(t, expectedUnavailableError, payload["error"])
+	})
+
+	t.Run("writeJSONError handles write failure without panicking", func(t *testing.T) {
+		fw := &failingWriteResponseWriter{}
+		require.NotPanics(t, func() {
+			writeJSONError(fw, stdhttp.StatusTooManyRequests, "test error")
+		})
+		assert.Equal(t, stdhttp.StatusTooManyRequests, fw.statusCode)
+		assert.Equal(t, "application/json", fw.Header().Get("Content-Type"))
+	})
 }

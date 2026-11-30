@@ -14,6 +14,9 @@ func RegisterRoutes(router *chi.Mux, deps *di.Dependencies) *chi.Mux {
 	if router == nil {
 		router = chi.NewRouter()
 	}
+	if deps == nil {
+		return router
+	}
 
 	if deps.PlaygroundHandler != nil {
 		router.Get("/", deps.PlaygroundHandler.Handle)

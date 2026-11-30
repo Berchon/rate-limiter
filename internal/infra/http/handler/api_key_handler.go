@@ -42,8 +42,13 @@ func NewCreateAPIKeyHandler(uc usecase.RateLimiterUseCase, logger *slog.Logger) 
 
 // Handle processes POST /api-key requests, validating rate-limit parameters and returning the generated token.
 func (h *createAPIKeyHandler) Handle(w http.ResponseWriter, r *http.Request) {
-	req, err := decodeCreateAPIKeyRequest(r)
+	req, err := decodeCreateAPIKeyRequest(w, r)
 	if err != nil {
+		var maxBytesErr *http.MaxBytesError
+		if errors.As(err, &maxBytesErr) {
+			h.writeError(w, r, "request body too large", http.StatusRequestEntityTooLarge)
+			return
+		}
 		h.writeError(w, r, "invalid request body", http.StatusBadRequest)
 		return
 	}
@@ -68,21 +73,39 @@ func (h *createAPIKeyHandler) createToken(ctx context.Context, req dto.CreateAPI
 		return nil, errors.New("rate limiter use case is nil")
 	}
 
-	return h.usecase.CreateToken(ctx, req.TimeWindow, req.MaxRequests, req.BlockedDuration, req.TokenTTL)
+	tokenCfg, err := h.usecase.CreateToken(ctx, req.TimeWindow, req.MaxRequests, req.BlockedDuration, req.TokenTTL)
+	if err != nil {
+		return nil, err
+	}
+	if tokenCfg == nil {
+		return nil, errors.New("rate limiter returned nil token config")
+	}
+	return tokenCfg, nil
 }
 
 func (h *createAPIKeyHandler) writeError(w http.ResponseWriter, r *http.Request, message string, statusCode int) {
 	h.response.RequestResponse(w, r, errorResponse{Error: message}, statusCode)
 }
 
-func decodeCreateAPIKeyRequest(r *http.Request) (dto.CreateAPIKeyRequest, error) {
+func decodeCreateAPIKeyRequest(w http.ResponseWriter, r *http.Request) (dto.CreateAPIKeyRequest, error) {
 	if r.Body == nil {
 		return dto.CreateAPIKeyRequest{}, errors.New("request body is nil")
 	}
 
+	reader := http.MaxBytesReader(w, r.Body, maxAPIKeyRequestBodyBytes)
+	dec := json.NewDecoder(reader)
+	dec.DisallowUnknownFields()
+
 	var req dto.CreateAPIKeyRequest
-	if err := json.NewDecoder(io.LimitReader(r.Body, maxAPIKeyRequestBodyBytes)).Decode(&req); err != nil {
+	if err := dec.Decode(&req); err != nil {
 		return dto.CreateAPIKeyRequest{}, err
+	}
+	if err := dec.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
+		var maxBytesErr *http.MaxBytesError
+		if errors.As(err, &maxBytesErr) {
+			return dto.CreateAPIKeyRequest{}, err
+		}
+		return dto.CreateAPIKeyRequest{}, errors.New("unexpected trailing data")
 	}
 
 	return req, nil

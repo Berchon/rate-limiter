@@ -92,13 +92,46 @@ func (c *Config) Validate() error {
 	return c.validateHTTPTimeouts()
 }
 
+// LogValue implements slog.LogValuer to prevent leaking Redis credentials when logging Config.
+func (c Config) LogValue() slog.Value {
+	return slog.GroupValue(
+		slog.String("port", c.Port),
+		slog.String("storage_type", c.StorageType),
+		slog.String("rate_limit_algorithm", c.RateLimitAlgorithm),
+		slog.String("redis_url", MaskRedisURL(c.RedisURL)),
+		slog.Int("rate_by_ip_time_window", c.RateByIPTimeWindow),
+		slog.Int("rate_by_ip_max_requests", c.RateByIPMaxRequests),
+		slog.Int("rate_by_ip_blocked_duration", c.RateByIPBlockedDuration),
+		slog.Bool("enable_token_limiting", c.EnableTokenLimiting),
+		slog.Int("default_token_ttl", c.DefaultTokenTTL),
+		slog.Bool("fail_open", c.FailOpen),
+		slog.Duration("http_read_header_timeout", c.HTTPReadHeaderTimeout),
+		slog.Duration("http_read_timeout", c.HTTPReadTimeout),
+		slog.Duration("http_write_timeout", c.HTTPWriteTimeout),
+		slog.Duration("http_idle_timeout", c.HTTPIdleTimeout),
+	)
+}
+
+// String returns a safe, credential-redacted summary of the configuration.
+func (c Config) String() string {
+	return fmt.Sprintf(
+		"Config{Port:%s StorageType:%s RateLimitAlgorithm:%s RedisURL:%s FailOpen:%t}",
+		c.Port,
+		c.StorageType,
+		c.RateLimitAlgorithm,
+		MaskRedisURL(c.RedisURL),
+		c.FailOpen,
+	)
+}
+
 // MaskRedisURL redacts credentials from a Redis connection URL for safe logging.
 func MaskRedisURL(rawURL string) string {
-	if strings.TrimSpace(rawURL) == "" {
+	trimmed := strings.TrimSpace(rawURL)
+	if trimmed == "" {
 		return ""
 	}
 
-	u, err := url.Parse(rawURL)
+	u, err := url.Parse(trimmed)
 	if err != nil {
 		return "<invalid>"
 	}
@@ -164,8 +197,8 @@ func logLoadedConfig(logger *slog.Logger, cfg *Config) {
 }
 
 func validatePort(port string) error {
-	portNum, err := strconv.Atoi(port)
-	if err != nil || portNum < 1 || portNum > 65535 {
+	portNum, err := strconv.ParseUint(port, 10, 16)
+	if err != nil || portNum == 0 {
 		return fmt.Errorf("invalid PORT %q: must be an integer between 1 and 65535", port)
 	}
 	return nil
@@ -235,14 +268,14 @@ func validateRedisURL(rawURL string) error {
 
 	u, err := url.Parse(rawURL)
 	if err != nil {
-		return fmt.Errorf("invalid REDIS_URL: %w", err)
+		return errors.New("invalid REDIS_URL: malformed URL syntax")
 	}
 
 	if u.Scheme != "redis" && u.Scheme != "rediss" {
 		return fmt.Errorf("invalid REDIS_URL scheme %q: must be redis or rediss", u.Scheme)
 	}
 
-	if u.Host == "" {
+	if u.Hostname() == "" {
 		return errors.New("invalid REDIS_URL: host cannot be empty")
 	}
 

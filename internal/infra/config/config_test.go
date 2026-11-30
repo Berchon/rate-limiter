@@ -86,7 +86,7 @@ func TestLoadConfig_DefaultsAndOverrides(t *testing.T) {
 		assert.Contains(t, logOutput, "fail_open=true")
 	})
 
-	t.Run("LoadConfig works with nil logger fallback via LoadConfig", func(t *testing.T) {
+	t.Run("LoadConfig uses default logger", func(t *testing.T) {
 		t.Setenv("STORAGE_TYPE", "memory")
 		cfg, err := config.LoadConfig()
 		require.NoError(t, err)
@@ -141,37 +141,59 @@ func TestLoadConfig_DefaultsAndOverrides(t *testing.T) {
 		assert.Contains(t, err.Error(), "invalid STORAGE_TYPE")
 	})
 
-	t.Run("LoadConfigWithLogger returns error when env var has malformed type", func(t *testing.T) {
-		t.Setenv("RATE_BY_IP_TIME_WINDOW", "5s")
-		var buf bytes.Buffer
-		logger := slog.New(slog.NewTextHandler(&buf, nil))
+	t.Run("LoadConfigWithLogger returns error when env vars have malformed types", func(t *testing.T) {
+		cases := []struct {
+			name   string
+			envKey string
+			envVal string
+		}{
+			{name: "malformed int", envKey: "RATE_BY_IP_TIME_WINDOW", envVal: "5s"},
+			{name: "malformed FAIL_OPEN bool", envKey: "FAIL_OPEN", envVal: "not-a-bool"},
+			{name: "malformed ENABLE_TOKEN_LIMITING bool", envKey: "ENABLE_TOKEN_LIMITING", envVal: "maybe"},
+			{name: "malformed duration", envKey: "HTTP_READ_TIMEOUT", envVal: "not-a-duration"},
+		}
 
-		cfg, err := config.LoadConfigWithLogger(logger)
-		require.Error(t, err)
-		assert.Nil(t, cfg)
-		assert.Contains(t, err.Error(), "failed to unmarshal config")
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Setenv(tc.envKey, tc.envVal)
+				var buf bytes.Buffer
+				logger := slog.New(slog.NewTextHandler(&buf, nil))
+
+				cfg, err := config.LoadConfigWithLogger(logger)
+				require.Error(t, err)
+				assert.Nil(t, cfg)
+				assert.Contains(t, err.Error(), "failed to unmarshal config")
+			})
+		}
 	})
 
-	t.Run("LoadConfigWithLogger returns error when FAIL_OPEN has malformed boolean", func(t *testing.T) {
-		t.Setenv("FAIL_OPEN", "not-a-bool")
-		var buf bytes.Buffer
-		logger := slog.New(slog.NewTextHandler(&buf, nil))
+	t.Run("LoadConfigWithLogger preserves defaults on empty env vars and rejects whitespace-only overrides", func(t *testing.T) {
+		t.Run("empty env vars fall back to defaults", func(t *testing.T) {
+			t.Setenv("PORT", "")
+			t.Setenv("REDIS_URL", "")
+			t.Setenv("RATE_BY_IP_MAX_REQUESTS", "")
 
-		cfg, err := config.LoadConfigWithLogger(logger)
-		require.Error(t, err)
-		assert.Nil(t, cfg)
-		assert.Contains(t, err.Error(), "failed to unmarshal config")
-	})
+			cfg, err := config.LoadConfigWithLogger(slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil)))
+			require.NoError(t, err)
+			assert.Equal(t, "8080", cfg.Port)
+			assert.Equal(t, "redis://localhost:6379/0", cfg.RedisURL)
+			assert.Equal(t, 2, cfg.RateByIPMaxRequests)
+		})
 
-	t.Run("LoadConfigWithLogger returns error on invalid RATE_LIMIT_ALGORITHM", func(t *testing.T) {
-		t.Setenv("RATE_LIMIT_ALGORITHM", "leaky_bucket")
-		var buf bytes.Buffer
-		logger := slog.New(slog.NewTextHandler(&buf, nil))
+		t.Run("whitespace-only PORT override fails validation", func(t *testing.T) {
+			t.Setenv("PORT", "   ")
+			cfg, err := config.LoadConfigWithLogger(slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil)))
+			require.ErrorContains(t, err, "invalid PORT")
+			assert.Nil(t, cfg)
+		})
 
-		cfg, err := config.LoadConfigWithLogger(logger)
-		require.Error(t, err)
-		assert.Nil(t, cfg)
-		assert.Contains(t, err.Error(), "invalid RATE_LIMIT_ALGORITHM")
+		t.Run("whitespace-only REDIS_URL override fails validation in redis mode", func(t *testing.T) {
+			t.Setenv("STORAGE_TYPE", "redis")
+			t.Setenv("REDIS_URL", "   ")
+			cfg, err := config.LoadConfigWithLogger(slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil)))
+			require.ErrorContains(t, err, "invalid REDIS_URL")
+			assert.Nil(t, cfg)
+		})
 	})
 }
 
@@ -268,6 +290,29 @@ func TestConfig_Validate(t *testing.T) {
 	}
 }
 
+func TestConfig_LogValueAndString(t *testing.T) {
+	secret := "ultra-secret-redis-password"
+	cfg := &config.Config{
+		Port:               "8080",
+		StorageType:        config.StorageTypeRedis,
+		RateLimitAlgorithm: config.AlgorithmFixedWindow,
+		RedisURL:           fmt.Sprintf("rediss://default:%s@upstash.io:6379/0", secret),
+		FailOpen:           true,
+	}
+
+	var buf bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&buf, nil))
+	logger.Info("dumping config pointer and value", "ptr", cfg, "val", *cfg)
+
+	assert.NotContains(t, buf.String(), secret)
+	assert.Contains(t, buf.String(), "ptr.redis_url=rediss://redacted@upstash.io:6379/0")
+	assert.Contains(t, buf.String(), "val.redis_url=rediss://redacted@upstash.io:6379/0")
+
+	str := cfg.String()
+	assert.NotContains(t, str, secret)
+	assert.Contains(t, str, "rediss://redacted@upstash.io:6379/0")
+}
+
 func TestMaskRedisURL(t *testing.T) {
 	tests := []struct {
 		name string
@@ -277,6 +322,11 @@ func TestMaskRedisURL(t *testing.T) {
 		{
 			name: "empty string",
 			raw:  "",
+			want: "",
+		},
+		{
+			name: "whitespace only",
+			raw:  "   \t  ",
 			want: "",
 		},
 		{
@@ -290,9 +340,19 @@ func TestMaskRedisURL(t *testing.T) {
 			want: "rediss://redacted@upstash.io:6379/0",
 		},
 		{
+			name: "url with username only",
+			raw:  "redis://default@localhost:6379/0",
+			want: "redis://redacted@localhost:6379/0",
+		},
+		{
 			name: "url with password only",
 			raw:  fmt.Sprintf("redis://:%s@localhost:6379/0", "my-test-pass"),
 			want: "redis://redacted@localhost:6379/0",
+		},
+		{
+			name: "url with surrounding whitespace and query params",
+			raw:  fmt.Sprintf("  rediss://user:%s@host:6379/0?dial_timeout=5s  ", "my-test-pass"),
+			want: "rediss://redacted@host:6379/0?dial_timeout=5s",
 		},
 		{
 			name: "invalid url",
