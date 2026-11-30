@@ -73,6 +73,7 @@ func TestValidatePort(t *testing.T) {
 		{name: "empty port", port: "", wantErr: "invalid PORT"},
 		{name: "zero port", port: "0", wantErr: "invalid PORT"},
 		{name: "negative port", port: "-1", wantErr: "invalid PORT"},
+		{name: "signed positive port", port: "+8080", wantErr: "invalid PORT"},
 		{name: "above upper boundary port 65536", port: "65536", wantErr: "invalid PORT"},
 		{name: "non-numeric port", port: "abc", wantErr: "invalid PORT"},
 		{name: "untrimmed port with whitespace", port: " 8080 ", wantErr: "invalid PORT"},
@@ -179,16 +180,19 @@ func TestConfig_validateStorageAndAlgorithm(t *testing.T) {
 
 func TestValidateRedisURL(t *testing.T) {
 	tests := []struct {
-		name    string
-		rawURL  string
-		wantErr string
+		name           string
+		rawURL         string
+		wantErr        string
+		forbiddenInErr string
 	}{
 		{name: "valid redis scheme", rawURL: "redis://localhost:6379/0"},
 		{name: "valid rediss scheme with credentials", rawURL: fmt.Sprintf("rediss://user:%s@example.com:6379/1", "secret")},
 		{name: "empty url", rawURL: "", wantErr: "cannot be empty"},
-		{name: "malformed syntax", rawURL: "://bad-url", wantErr: "invalid REDIS_URL"},
+		{name: "malformed syntax", rawURL: "://bad-url", wantErr: "malformed URL syntax"},
+		{name: "malformed url with credentials does not leak password", rawURL: fmt.Sprintf("redis://user:%s@localhost:6379/0", "pa%ss"), wantErr: "malformed URL syntax", forbiddenInErr: "pa%ss"},
 		{name: "unsupported scheme", rawURL: "http://localhost:6379/0", wantErr: "invalid REDIS_URL scheme"},
 		{name: "missing host", rawURL: "redis:///0", wantErr: "host cannot be empty"},
+		{name: "empty hostname with port only", rawURL: "redis://:6379/0", wantErr: "host cannot be empty"},
 	}
 
 	for _, tc := range tests {
@@ -200,6 +204,9 @@ func TestValidateRedisURL(t *testing.T) {
 			}
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), tc.wantErr)
+			if tc.forbiddenInErr != "" {
+				assert.NotContains(t, err.Error(), tc.forbiddenInErr)
+			}
 		})
 	}
 }
