@@ -118,8 +118,6 @@ func loadDotEnv(logger *slog.Logger) {
 
 func newConfigViper() *viper.Viper {
 	v := viper.New()
-
-	// Defaults aligned with .env.example and safe HTTP server timeouts.
 	v.SetDefault("PORT", "8080")
 	v.SetDefault("STORAGE_TYPE", StorageTypeRedis)
 	v.SetDefault("RATE_LIMIT_ALGORITHM", AlgorithmFixedWindow)

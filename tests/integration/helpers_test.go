@@ -1,3 +1,4 @@
+// Package integration contains end-to-end integration tests for the rate-limiter HTTP service.
 package integration
 
 import (

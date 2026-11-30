@@ -43,7 +43,6 @@ func TestStore_FixedWindow_AddRequest(t *testing.T) {
 		ipB := *entity.NewLimiterKey("ip", "192.168.1.2")
 		tokenKey := *entity.NewLimiterKey("token", "192.168.1.1")
 
-		// Exhaust and block ipA.
 		res, err := store.AddRequest(ctx, ipA, 0, 1, 10, 15)
 		require.NoError(t, err)
 		assert.True(t, res.Allowed)
@@ -52,7 +51,6 @@ func TestStore_FixedWindow_AddRequest(t *testing.T) {
 		require.NoError(t, err)
 		assert.False(t, res.Allowed)
 
-		// ipB and tokenKey with same value must remain unaffected.
 		res, err = store.AddRequest(ctx, ipB, 0, 1, 10, 15)
 		require.NoError(t, err)
 		assert.True(t, res.Allowed)
@@ -74,7 +72,6 @@ func TestStore_FixedWindow_AddRequest(t *testing.T) {
 			assert.True(t, res.Allowed)
 		}
 
-		// 3rd request exceeds limit and triggers block.
 		res, err := store.AddRequest(ctx, key, 0, 2, 30, 5)
 		require.NoError(t, err)
 		assert.False(t, res.Allowed)
@@ -84,7 +81,6 @@ func TestStore_FixedWindow_AddRequest(t *testing.T) {
 		assert.True(t, mr.Exists(blockedKey(key)))
 		assert.False(t, mr.Exists(countKey(key)))
 
-		// Still blocked with sub-second remaining time (4.5s elapsed -> 500ms left -> RetryAfter=1s).
 		mr.FastForward(4500 * time.Millisecond)
 		res, err = store.AddRequest(ctx, key, 0, 2, 30, 5)
 		require.NoError(t, err)
@@ -93,7 +89,6 @@ func TestStore_FixedWindow_AddRequest(t *testing.T) {
 		assert.Equal(t, 1, res.RetryAfterSeconds)
 		assert.Equal(t, int64(1), res.ResetSeconds)
 
-		// After block expires, requests are allowed again with a fresh window.
 		mr.FastForward(1 * time.Second)
 		res, err = store.AddRequest(ctx, key, 0, 2, 30, 5)
 		require.NoError(t, err)
@@ -106,7 +101,6 @@ func TestStore_FixedWindow_AddRequest(t *testing.T) {
 		ctx := context.Background()
 		key := *entity.NewLimiterKey("ip", "192.168.1.25")
 
-		// window=5s, block=15s
 		res, err := store.AddRequest(ctx, key, 0, 1, 5, 15)
 		require.NoError(t, err)
 		assert.True(t, res.Allowed)
@@ -116,7 +110,6 @@ func TestStore_FixedWindow_AddRequest(t *testing.T) {
 		assert.False(t, res.Allowed)
 		assert.Equal(t, 15, res.RetryAfterSeconds)
 
-		// Past the 5s window, key must remain blocked (~9s left).
 		mr.FastForward(6 * time.Second)
 		res, err = store.AddRequest(ctx, key, 0, 1, 5, 15)
 		require.NoError(t, err)
@@ -124,7 +117,6 @@ func TestStore_FixedWindow_AddRequest(t *testing.T) {
 		assert.Equal(t, 9, res.RetryAfterSeconds)
 		assert.Equal(t, int64(9), res.ResetSeconds)
 
-		// Past the 15s block duration, key is unblocked.
 		mr.FastForward(10 * time.Second)
 		res, err = store.AddRequest(ctx, key, 0, 1, 5, 15)
 		require.NoError(t, err)

@@ -62,7 +62,6 @@ func TestBuildDependencies(t *testing.T) {
 		assert.NotNil(t, deps.RateLimitMiddleware)
 		assert.NoError(t, deps.Close())
 
-		// Smoke test wired CreateAPIKeyHandler backed by InMemoryStore.
 		req := httptest.NewRequest(http.MethodPost, "/api-key", strings.NewReader(`{"time_window":5,"max_requests":3,"blocked_duration":10,"token_ttl":0}`))
 		rec := httptest.NewRecorder()
 		deps.CreateAPIKeyHandler.Handle(rec, req)
@@ -86,7 +85,6 @@ func TestBuildDependencies(t *testing.T) {
 		assert.NotNil(t, deps.closer)
 		assert.Contains(t, logBuf.String(), "redis connection verified")
 
-		// Smoke test wired handler writes to miniredis.
 		req := httptest.NewRequest(http.MethodPost, "/api-key", strings.NewReader(`{"time_window":5,"max_requests":3,"blocked_duration":10,"token_ttl":60}`))
 		rec := httptest.NewRecorder()
 		deps.CreateAPIKeyHandler.Handle(rec, req)
