@@ -44,7 +44,7 @@ for ip in "${IP_LIST[@]}"; do
   echo "Testing IP: $ip"
   for ((i = 1; i <= REQUESTS_PER_IP + 2; i++)); do
     http_status=$(curl -s -o /dev/null -w "%{http_code}" -H "X-Forwarded-For: $ip" "$SERVER_URL" || true)
-    ttl=$($REDIS_CLI TTL "ip:${ip}" 2>/dev/null || echo "-2")
+    ttl=$($REDIS_CLI TTL "ip:${ip}:count" 2>/dev/null || echo "-2")
     blocked_ttl=$($REDIS_CLI TTL "ip:${ip}:blocked" 2>/dev/null || echo "-2")
     echo "Req #$i | Status: $http_status | count TTL: $ttl | blocked TTL: $blocked_ttl"
   done
@@ -58,7 +58,7 @@ for ((round = 1; round <= REQUESTS_PER_IP + 2; round++)); do
   echo "Round #$round"
   for ip in "${IP_LIST[@]}"; do
     http_status=$(curl -s -o /dev/null -w "%{http_code}" -H "X-Forwarded-For: $ip" "$SERVER_URL" || true)
-    ttl=$($REDIS_CLI TTL "ip:${ip}" 2>/dev/null || echo "-2")
+    ttl=$($REDIS_CLI TTL "ip:${ip}:count" 2>/dev/null || echo "-2")
     blocked_ttl=$($REDIS_CLI TTL "ip:${ip}:blocked" 2>/dev/null || echo "-2")
     echo "[$ip] Status: $http_status | TTL: $ttl | blocked TTL: $blocked_ttl"
   done
@@ -70,8 +70,8 @@ echo ""
 echo "[3/5] Testing token rate limit"
 for ((i = 1; i <= REQUESTS_PER_TOKEN; i++)); do
   http_status=$(curl -s -o /dev/null -w "%{http_code}" -H "API_KEY: $TOKEN" "$SERVER_URL" || true)
-  ttl=$($REDIS_CLI TTL "$TOKEN" 2>/dev/null || echo "-2")
-  blocked_ttl=$($REDIS_CLI TTL "${TOKEN}:blocked" 2>/dev/null || echo "-2")
+  ttl=$($REDIS_CLI TTL "token:${TOKEN}:count" 2>/dev/null || echo "-2")
+  blocked_ttl=$($REDIS_CLI TTL "token:${TOKEN}:blocked" 2>/dev/null || echo "-2")
   echo "Req #$i | Status: $http_status | token TTL: $ttl | blocked TTL: $blocked_ttl"
 done
 
@@ -81,8 +81,8 @@ echo "[4/5] Testing IP + Token (token rules take precedence)"
 for ((i = 1; i <= REQUESTS_PER_TOKEN; i++)); do
   for ip in "${IP_LIST[@]}"; do
     http_status=$(curl -s -o /dev/null -w "%{http_code}" -H "X-Forwarded-For: $ip" -H "API_KEY: $TOKEN" "$SERVER_URL" || true)
-    ttl_token=$($REDIS_CLI TTL "$TOKEN" 2>/dev/null || echo "-2")
-    blocked_ttl_token=$($REDIS_CLI TTL "${TOKEN}:blocked" 2>/dev/null || echo "-2")
+    ttl_token=$($REDIS_CLI TTL "token:${TOKEN}:count" 2>/dev/null || echo "-2")
+    blocked_ttl_token=$($REDIS_CLI TTL "token:${TOKEN}:blocked" 2>/dev/null || echo "-2")
     echo "[$ip] Req #$i | Status: $http_status | token TTL: $ttl_token | blocked TTL: $blocked_ttl_token"
   done
 done
@@ -97,23 +97,23 @@ for ip in "${IP_LIST[@]}"; do
   echo "[$ip] Post-unblock status: $http_status | blocked TTL: $blocked_ttl"
 done
 http_status=$(curl -s -o /dev/null -w "%{http_code}" -H "API_KEY: $TOKEN" "$SERVER_URL" || true)
-blocked_ttl=$($REDIS_CLI TTL "${TOKEN}:blocked" 2>/dev/null || echo "-2")
+blocked_ttl=$($REDIS_CLI TTL "token:${TOKEN}:blocked" 2>/dev/null || echo "-2")
 echo "[TOKEN] Post-unblock status: $http_status | blocked TTL: $blocked_ttl"
 
 echo ""
 echo "----------------------------------------"
 echo "Final Redis state:"
 for ip in "${IP_LIST[@]}"; do
-  count=$($REDIS_CLI GET "ip:${ip}" 2>/dev/null || true)
+  count=$($REDIS_CLI GET "ip:${ip}:count" 2>/dev/null || true)
   blocked=$($REDIS_CLI GET "ip:${ip}:blocked" 2>/dev/null || true)
-  ttl=$($REDIS_CLI TTL "ip:${ip}" 2>/dev/null || echo "-2")
+  ttl=$($REDIS_CLI TTL "ip:${ip}:count" 2>/dev/null || echo "-2")
   blocked_ttl=$($REDIS_CLI TTL "ip:${ip}:blocked" 2>/dev/null || echo "-2")
   echo "IP: $ip | count: ${count:-0} | TTL: $ttl | blocked: ${blocked:-no} | blocked TTL: $blocked_ttl"
 done
-count=$($REDIS_CLI GET "$TOKEN" 2>/dev/null || true)
-blocked=$($REDIS_CLI GET "${TOKEN}:blocked" 2>/dev/null || true)
-ttl=$($REDIS_CLI TTL "$TOKEN" 2>/dev/null || echo "-2")
-blocked_ttl=$($REDIS_CLI TTL "${TOKEN}:blocked" 2>/dev/null || echo "-2")
+count=$($REDIS_CLI GET "token:${TOKEN}:count" 2>/dev/null || true)
+blocked=$($REDIS_CLI GET "token:${TOKEN}:blocked" 2>/dev/null || true)
+ttl=$($REDIS_CLI TTL "token:${TOKEN}:count" 2>/dev/null || echo "-2")
+blocked_ttl=$($REDIS_CLI TTL "token:${TOKEN}:blocked" 2>/dev/null || echo "-2")
 echo "TOKEN: $TOKEN | count: ${count:-0} | TTL: $ttl | blocked: ${blocked:-no} | blocked TTL: $blocked_ttl"
 
 echo ""
