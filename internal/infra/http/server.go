@@ -126,11 +126,13 @@ func (s *server) Start() error {
 }
 
 // Stop gracefully shuts down the HTTP server using the provided context.
+// If graceful shutdown fails, it forces Close so Start unblocks promptly.
 func (s *server) Stop(ctx context.Context) error {
 	s.logger.Info("shutting down http server", "addr", s.Addr())
 
 	if err := s.srv.Shutdown(ctx); err != nil {
-		return fmt.Errorf("shutting down http server: %w", err)
+		closeErr := s.srv.Close()
+		return errors.Join(fmt.Errorf("shutting down http server: %w", err), closeErr)
 	}
 
 	return nil

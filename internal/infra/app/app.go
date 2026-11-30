@@ -135,7 +135,17 @@ func (a *app) shutdownGracefully(serverErrCh <-chan error) error {
 	defer cancel()
 
 	stopErr := a.Stop(shutdownCtx)
-	serverErr := <-serverErrCh
+
+	var serverErr error
+	select {
+	case serverErr = <-serverErrCh:
+	default:
+		select {
+		case serverErr = <-serverErrCh:
+		case <-shutdownCtx.Done():
+			serverErr = fmt.Errorf("waiting for http server exit: %w", shutdownCtx.Err())
+		}
+	}
 
 	a.logShutdownOutcome(stopErr, serverErr)
 

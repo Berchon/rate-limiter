@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"log/slog"
+	"net"
 	stdhttp "net/http"
 	"testing"
 	"time"
@@ -208,4 +209,82 @@ func TestServer_Start_InvalidAddress(t *testing.T) {
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "listening on :99999")
+}
+
+func TestServer_Start_PortAlreadyInUse(t *testing.T) {
+	occupied, err := net.Listen("tcp", ":0") //nolint:gosec // Test intentionally binds wildcard address to collide with server.Start().
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = occupied.Close() })
+
+	_, port, err := net.SplitHostPort(occupied.Addr().String())
+	require.NoError(t, err)
+
+	deps := newTestDeps(t)
+	srv := NewServer(&config.Config{Port: port}, deps, slog.New(slog.NewTextHandler(io.Discard, nil)))
+
+	err = srv.Start()
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "listening on :"+port)
+}
+
+func TestServer_Stop_EdgeCases(t *testing.T) {
+	t.Run("Stop before Start and repeated Stop calls succeed cleanly", func(t *testing.T) {
+		deps := newTestDeps(t)
+		srv := NewServer(&config.Config{Port: "0"}, deps, slog.New(slog.NewTextHandler(io.Discard, nil)))
+
+		require.NoError(t, srv.Stop(context.Background()))
+		require.NoError(t, srv.Stop(context.Background()))
+	})
+
+	t.Run("Stop returns wrapped DeadlineExceeded and forces Start to exit when in-flight request stalls", func(t *testing.T) {
+		deps := newTestDeps(t)
+		srv := NewServer(&config.Config{Port: "0"}, deps, slog.New(slog.NewTextHandler(io.Discard, nil)))
+
+		inHandler := make(chan struct{})
+		releaseHandler := make(chan struct{})
+		t.Cleanup(func() { close(releaseHandler) })
+
+		srv.Router().Get("/slow", func(w stdhttp.ResponseWriter, _ *stdhttp.Request) {
+			close(inHandler)
+			<-releaseHandler
+			w.WriteHeader(stdhttp.StatusOK)
+		})
+
+		startErrCh := make(chan error, 1)
+		go func() {
+			startErrCh <- srv.Start()
+		}()
+
+		require.Eventually(t, func() bool {
+			return srv.Addr() != ":0"
+		}, 2*time.Second, 10*time.Millisecond)
+
+		reqDone := make(chan struct{})
+		go func() {
+			defer close(reqDone)
+			client := &stdhttp.Client{Timeout: 2 * time.Second}
+			resp, err := client.Get("http://" + srv.Addr() + "/slow")
+			if err == nil {
+				_ = resp.Body.Close()
+			}
+		}()
+
+		<-inHandler
+
+		stopCtx, cancel := context.WithTimeout(context.Background(), 25*time.Millisecond)
+		defer cancel()
+
+		stopErr := srv.Stop(stopCtx)
+		require.ErrorIs(t, stopErr, context.DeadlineExceeded)
+		assert.ErrorContains(t, stopErr, "shutting down http server")
+
+		select {
+		case startErr := <-startErrCh:
+			require.NoError(t, startErr)
+		case <-time.After(2 * time.Second):
+			t.Fatal("Start did not unblock after Stop timed out")
+		}
+
+		<-reqDone
+	})
 }
