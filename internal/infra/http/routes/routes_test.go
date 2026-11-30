@@ -182,6 +182,85 @@ func TestRegisterRoutes(t *testing.T) {
 		router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/health", nil))
 		assert.Equal(t, http.StatusOK, rec.Code)
 	})
+
+	t.Run("handles nil dependencies without panicking", func(t *testing.T) {
+		var router *chi.Mux
+		require.NotPanics(t, func() {
+			router = RegisterRoutes(nil, nil)
+		})
+		require.NotNil(t, router)
+
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/health", nil))
+		assert.Equal(t, http.StatusNotFound, rec.Code)
+	})
+
+	t.Run("keeps /health, /ping, and POST /api-key accessible without rate-limit headers even when IP is blocked", func(t *testing.T) {
+		deps := newTestDependencies(t, 1)
+		router := RegisterRoutes(nil, deps)
+		clientAddr := "198.51.100.40:50000"
+
+		// Exhaust IP quota and trigger block on /protected.
+		for range 2 {
+			req := httptest.NewRequest(http.MethodGet, "/protected", nil)
+			req.RemoteAddr = clientAddr
+			router.ServeHTTP(httptest.NewRecorder(), req)
+		}
+
+		// Confirm IP is actively blocked.
+		blockedRec := httptest.NewRecorder()
+		blockedReq := httptest.NewRequest(http.MethodGet, "/protected", nil)
+		blockedReq.RemoteAddr = clientAddr
+		router.ServeHTTP(blockedRec, blockedReq)
+		require.Equal(t, http.StatusTooManyRequests, blockedRec.Code)
+
+		// Public endpoints must remain accessible and omit X-RateLimit-* headers.
+		for _, tc := range []struct {
+			method     string
+			path       string
+			body       string
+			wantStatus int
+		}{
+			{method: http.MethodGet, path: "/health", wantStatus: http.StatusOK},
+			{method: http.MethodGet, path: "/ping", wantStatus: http.StatusOK},
+			{method: http.MethodPost, path: "/api-key", body: `{"time_window":10,"max_requests":5,"blocked_duration":30,"token_ttl":60}`, wantStatus: http.StatusCreated},
+		} {
+			req := httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body))
+			req.RemoteAddr = clientAddr
+			rec := httptest.NewRecorder()
+			router.ServeHTTP(rec, req)
+
+			assert.Equal(t, tc.wantStatus, rec.Code, "%s %s", tc.method, tc.path)
+			assert.Empty(t, rec.Header().Get("X-RateLimit-Limit"), "%s %s", tc.method, tc.path)
+			assert.Empty(t, rec.Header().Get("X-RateLimit-Remaining"), "%s %s", tc.method, tc.path)
+			assert.Empty(t, rec.Header().Get("X-RateLimit-Reset"), "%s %s", tc.method, tc.path)
+		}
+	})
+
+	t.Run("enforces 405 Method Not Allowed and 404 Not Found routing contract", func(t *testing.T) {
+		deps := newTestDependencies(t, 2)
+		router := RegisterRoutes(nil, deps)
+
+		cases := []struct {
+			method     string
+			path       string
+			wantStatus int
+		}{
+			{method: http.MethodPost, path: "/health", wantStatus: http.StatusMethodNotAllowed},
+			{method: http.MethodPost, path: "/ping", wantStatus: http.StatusMethodNotAllowed},
+			{method: http.MethodGet, path: "/api-key", wantStatus: http.StatusMethodNotAllowed},
+			{method: http.MethodPost, path: "/protected", wantStatus: http.StatusMethodNotAllowed},
+			{method: http.MethodPost, path: "/playground/config", wantStatus: http.StatusMethodNotAllowed},
+			{method: http.MethodGet, path: "/unknown-route", wantStatus: http.StatusNotFound},
+		}
+
+		for _, tc := range cases {
+			req := httptest.NewRequest(tc.method, tc.path, nil)
+			rec := httptest.NewRecorder()
+			router.ServeHTTP(rec, req)
+			assert.Equal(t, tc.wantStatus, rec.Code, "%s %s", tc.method, tc.path)
+		}
+	})
 }
 
 func TestHandleProtected(t *testing.T) {

@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"io"
@@ -8,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -45,109 +47,91 @@ func (f failingFileInfo) Sys() any           { return nil }
 func TestPlaygroundHandler_Handle(t *testing.T) {
 	discardLogger := slog.New(slog.NewTextHandler(io.Discard, nil))
 
-	t.Run("serves embedded index and static assets", func(t *testing.T) {
+	t.Run("serves all allowlisted embedded assets with no-store Cache-Control and rejects disallowed paths", func(t *testing.T) {
 		h := NewPlaygroundHandler(PlaygroundConfig{}, nil)
 
-		tests := []struct {
-			name                string
-			path                string
-			expectedStatus      int
-			expectedContentType string
-			expectedBodySubstr  string
-		}{
-			{
-				name:                "root path serves index.html",
-				path:                "/",
-				expectedStatus:      http.StatusOK,
-				expectedContentType: "text/html",
-				expectedBodySubstr:  "Rate Limiter Playground",
-			},
-			{
-				name:                "playground path serves index.html",
-				path:                "/playground",
-				expectedStatus:      http.StatusOK,
-				expectedContentType: "text/html",
-				expectedBodySubstr:  "Rate Limiter Playground",
-			},
-			{
-				name:                "theme.css served from assets",
-				path:                "/assets/css/theme.css",
-				expectedStatus:      http.StatusOK,
-				expectedContentType: "text/css",
-				expectedBodySubstr:  ".container",
-			},
-			{
-				name:                "main.js served from assets",
-				path:                "/assets/js/main.js",
-				expectedStatus:      http.StatusOK,
-				expectedContentType: "javascript",
-				expectedBodySubstr:  "sendProtectedRequest",
-			},
-			{
-				name:                "logic.js served from assets",
-				path:                "/assets/js/logic.js",
-				expectedStatus:      http.StatusOK,
-				expectedContentType: "javascript",
-				expectedBodySubstr:  "buildCurlCommand",
-			},
-			{
-				name:           "unknown asset returns 404",
-				path:           "/assets/missing.js",
-				expectedStatus: http.StatusNotFound,
-			},
-			{
-				name:           "path traversal returns 404",
-				path:           "/assets/../embed.go",
-				expectedStatus: http.StatusNotFound,
-			},
-			{
-				name:           "empty asset path returns 404",
-				path:           "/assets/",
-				expectedStatus: http.StatusNotFound,
-			},
-			{
-				name:           "unknown route returns 404",
-				path:           "/other",
-				expectedStatus: http.StatusNotFound,
-			},
-		}
+		const expectedCacheControl = "no-store, no-cache, must-revalidate"
+		require.Len(t, allowedPlaygroundAssets, 12)
 
-		for _, tc := range tests {
-			t.Run(tc.name, func(t *testing.T) {
-				req := httptest.NewRequest(http.MethodGet, tc.path, nil)
+		for routePath, assetName := range allowedPlaygroundAssets {
+			t.Run("allowlisted "+routePath, func(t *testing.T) {
+				req := httptest.NewRequest(http.MethodGet, routePath, nil)
 				rec := httptest.NewRecorder()
 
 				h.Handle(rec, req)
 
-				assert.Equal(t, tc.expectedStatus, rec.Code)
-				if tc.expectedContentType != "" {
-					assert.Contains(t, rec.Header().Get("Content-Type"), tc.expectedContentType)
+				require.Equal(t, http.StatusOK, rec.Code)
+				assert.Equal(t, expectedCacheControl, rec.Header().Get("Cache-Control"))
+				assert.NotEmpty(t, rec.Body.String())
+
+				switch {
+				case strings.HasSuffix(assetName, ".html"):
+					assert.Contains(t, rec.Header().Get("Content-Type"), "text/html")
+					assert.Contains(t, rec.Body.String(), "Rate Limiter Playground")
+				case strings.HasSuffix(assetName, ".css"):
+					assert.Contains(t, rec.Header().Get("Content-Type"), "text/css")
+				case strings.HasSuffix(assetName, ".js"):
+					assert.Contains(t, rec.Header().Get("Content-Type"), "javascript")
 				}
-				if tc.expectedBodySubstr != "" {
-					assert.Contains(t, rec.Body.String(), tc.expectedBodySubstr)
-				}
+			})
+		}
+
+		disallowed := []string{
+			"/playground/",
+			"/assets/missing.js",
+			"/assets/../embed.go",
+			"/assets/js/../../embed.go",
+			"/assets/",
+			"/other",
+		}
+		for _, badPath := range disallowed {
+			t.Run("disallowed "+badPath, func(t *testing.T) {
+				req := httptest.NewRequest(http.MethodGet, badPath, nil)
+				rec := httptest.NewRecorder()
+
+				h.Handle(rec, req)
+
+				assert.Equal(t, http.StatusNotFound, rec.Code)
 			})
 		}
 	})
 
-	t.Run("returns 500 when assets fs is nil", func(t *testing.T) {
-		h := NewPlaygroundHandlerWithFS(nil, PlaygroundConfig{}, discardLogger)
+	t.Run("returns 500 when assets fs is nil but still serves /playground/config", func(t *testing.T) {
+		h := NewPlaygroundHandlerWithFS(nil, PlaygroundConfig{StorageType: "memory"}, discardLogger)
+
 		req := httptest.NewRequest(http.MethodGet, "/", nil)
 		rec := httptest.NewRecorder()
-
 		h.Handle(rec, req)
-
 		assert.Equal(t, http.StatusInternalServerError, rec.Code)
+
+		cfgReq := httptest.NewRequest(http.MethodGet, "/playground/config", nil)
+		cfgRec := httptest.NewRecorder()
+		h.Handle(cfgRec, cfgReq)
+		assert.Equal(t, http.StatusOK, cfgRec.Code)
+		assert.Equal(t, "no-store, no-cache, must-revalidate", cfgRec.Header().Get("Cache-Control"))
 	})
 
-	t.Run("returns 500 when reading asset fails", func(t *testing.T) {
-		h := NewPlaygroundHandlerWithFS(failingReadFS{}, PlaygroundConfig{}, discardLogger)
+	t.Run("returns 404 when allowlisted asset is missing from FS", func(t *testing.T) {
+		h := NewPlaygroundHandlerWithFS(fstest.MapFS{}, PlaygroundConfig{}, discardLogger)
+		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		rec := httptest.NewRecorder()
+
+		h.Handle(rec, req)
+
+		assert.Equal(t, http.StatusNotFound, rec.Code)
+	})
+
+	t.Run("returns 500 and logs error when reading asset fails", func(t *testing.T) {
+		var logBuf bytes.Buffer
+		logger := slog.New(slog.NewTextHandler(&logBuf, nil))
+		h := NewPlaygroundHandlerWithFS(failingReadFS{}, PlaygroundConfig{}, logger)
 		req := httptest.NewRequest(http.MethodGet, "/", nil)
 		rec := httptest.NewRecorder()
 
 		h.Handle(rec, req)
 
 		assert.Equal(t, http.StatusInternalServerError, rec.Code)
+		assert.Contains(t, logBuf.String(), "failed to read playground asset")
 	})
 
 	t.Run("returns 404 when asset is a directory", func(t *testing.T) {
@@ -163,11 +147,13 @@ func TestPlaygroundHandler_Handle(t *testing.T) {
 		assert.Equal(t, http.StatusNotFound, rec.Code)
 	})
 
-	t.Run("handles response write failure gracefully", func(t *testing.T) {
+	t.Run("handles response write failure gracefully and logs error", func(t *testing.T) {
+		var logBuf bytes.Buffer
+		logger := slog.New(slog.NewTextHandler(&logBuf, nil))
 		memFS := fstest.MapFS{
 			"index.html": {Data: []byte("<html>ok</html>")},
 		}
-		h := NewPlaygroundHandlerWithFS(memFS, PlaygroundConfig{}, discardLogger)
+		h := NewPlaygroundHandlerWithFS(memFS, PlaygroundConfig{}, logger)
 		req := httptest.NewRequest(http.MethodGet, "/", nil)
 		w := &failingResponseWriter{}
 
@@ -175,9 +161,10 @@ func TestPlaygroundHandler_Handle(t *testing.T) {
 			h.Handle(w, req)
 		})
 		assert.Equal(t, http.StatusOK, w.statusCode)
+		assert.Contains(t, logBuf.String(), "failed to write playground response")
 	})
 
-	t.Run("serves runtime config as JSON", func(t *testing.T) {
+	t.Run("serves runtime config as JSON with no-store Cache-Control", func(t *testing.T) {
 		cfg := PlaygroundConfig{
 			StorageType:             "redis",
 			RateLimitAlgorithm:      "sliding_window",
@@ -196,6 +183,7 @@ func TestPlaygroundHandler_Handle(t *testing.T) {
 
 		require.Equal(t, http.StatusOK, rec.Code)
 		assert.Contains(t, rec.Header().Get("Content-Type"), "application/json")
+		assert.Equal(t, "no-store, no-cache, must-revalidate", rec.Header().Get("Cache-Control"))
 		var got PlaygroundConfig
 		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
 		assert.Equal(t, cfg, got)
