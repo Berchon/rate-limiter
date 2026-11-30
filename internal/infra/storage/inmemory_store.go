@@ -80,8 +80,10 @@ func (s *InMemoryStore) SaveTokenConfig(ctx context.Context, cfg *entity.TokenCo
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	stored := *cfg
+	stored.Token = rawToken
 	s.tokenConfigs[tokenConfigKey(rawToken)] = tokenConfigEntry{
-		cfg:       *cfg,
+		cfg:       stored,
 		expiresAt: s.currentTime().Add(secondsToDuration(cfg.TokenTTLSeconds)),
 	}
 	return nil
@@ -149,7 +151,9 @@ func (s *InMemoryStore) Block(ctx context.Context, key entity.LimiterKey, durati
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	s.setBlockLocked(key.String(), s.currentTime(), durationSec)
+	k := key.String()
+	s.setBlockLocked(k, s.currentTime(), durationSec)
+	s.strategy.delete(k)
 	return nil
 }
 
@@ -283,6 +287,15 @@ func validateTokenConfig(cfg *entity.TokenConfig) (string, error) {
 	rawToken := normalizeTokenID(cfg.Token)
 	if rawToken == "" {
 		return "", errors.New("token cannot be empty")
+	}
+	if cfg.MaxRequests <= 0 {
+		return "", fmt.Errorf("maxRequests must be positive, got %d", cfg.MaxRequests)
+	}
+	if cfg.TimeWindowSeconds <= 0 {
+		return "", fmt.Errorf("timeWindowSec must be positive, got %d", cfg.TimeWindowSeconds)
+	}
+	if cfg.BlockedDurationSeconds < 0 {
+		return "", fmt.Errorf("blockedDuration cannot be negative, got %d", cfg.BlockedDurationSeconds)
 	}
 	if cfg.TokenTTLSeconds <= 0 {
 		return "", fmt.Errorf("token TTL must be positive, got %d", cfg.TokenTTLSeconds)

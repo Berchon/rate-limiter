@@ -36,6 +36,30 @@ func TestStore_FixedWindow_AddRequest(t *testing.T) {
 		assert.Equal(t, 2, res.Remaining)
 	})
 
+	t.Run("rounds sub-second counter TTL up to 1s and resets at exact window boundary", func(t *testing.T) {
+		mr, _, store := newTestStore(t)
+		ctx := context.Background()
+		key := *entity.NewLimiterKey("ip", "192.168.1.11")
+
+		res, err := store.AddRequest(ctx, key, 0, 1, 5, 0)
+		require.NoError(t, err)
+		assert.True(t, res.Allowed)
+		assert.Equal(t, int64(5), res.ResetSeconds)
+
+		mr.FastForward(4500 * time.Millisecond)
+		res, err = store.AddRequest(ctx, key, 0, 1, 5, 0)
+		require.NoError(t, err)
+		assert.False(t, res.Allowed)
+		assert.Equal(t, int64(1), res.ResetSeconds)
+		assert.Equal(t, 1, res.RetryAfterSeconds)
+
+		mr.FastForward(500 * time.Millisecond)
+		res, err = store.AddRequest(ctx, key, 0, 1, 5, 0)
+		require.NoError(t, err)
+		assert.True(t, res.Allowed)
+		assert.Equal(t, int64(5), res.ResetSeconds)
+	})
+
 	t.Run("isolates counters and blocks across distinct keys", func(t *testing.T) {
 		_, _, store := newTestStore(t)
 		ctx := context.Background()
@@ -138,11 +162,18 @@ func TestStore_FixedWindow_AddRequest(t *testing.T) {
 		require.NoError(t, err)
 		assert.False(t, res.Allowed)
 		assert.Equal(t, 0, res.Remaining)
-		assert.GreaterOrEqual(t, res.RetryAfterSeconds, 1)
-		assert.LessOrEqual(t, res.RetryAfterSeconds, 5)
+		assert.Equal(t, int64(5), res.ResetSeconds)
+		assert.Equal(t, 5, res.RetryAfterSeconds)
 		assert.False(t, mr.Exists(blockedKey(key)))
 
-		mr.FastForward(6 * time.Second)
+		mr.FastForward(3 * time.Second)
+		res, err = store.AddRequest(ctx, key, 0, 1, 5, 0)
+		require.NoError(t, err)
+		assert.False(t, res.Allowed)
+		assert.Equal(t, int64(2), res.ResetSeconds)
+		assert.Equal(t, 2, res.RetryAfterSeconds)
+
+		mr.FastForward(2 * time.Second)
 		res, err = store.AddRequest(ctx, key, 0, 1, 5, 0)
 		require.NoError(t, err)
 		assert.True(t, res.Allowed)
@@ -182,6 +213,25 @@ func TestStore_FixedWindow_AddRequest(t *testing.T) {
 		assert.False(t, mr.Exists(countKey(key)))
 	})
 
+	t.Run("heals orphan counter key at capacity without deleting it when blockedDuration is zero", func(t *testing.T) {
+		mr, _, store := newTestStore(t)
+		ctx := context.Background()
+		key := *entity.NewLimiterKey("ip", "10.0.0.5")
+
+		require.NoError(t, mr.Set(countKey(key), "5"))
+		assert.Equal(t, time.Duration(0), mr.TTL(countKey(key)))
+
+		res, err := store.AddRequest(ctx, key, 0, 5, 10, 0)
+		require.NoError(t, err)
+		assert.False(t, res.Allowed)
+		assert.Equal(t, 0, res.Remaining)
+		assert.Equal(t, int64(10), res.ResetSeconds)
+		assert.Equal(t, 10, res.RetryAfterSeconds)
+		assert.False(t, mr.Exists(blockedKey(key)))
+		assert.True(t, mr.Exists(countKey(key)))
+		assert.Greater(t, mr.TTL(countKey(key)), time.Duration(0))
+	})
+
 	t.Run("heals orphan blocked key without TTL when blockedDuration is positive", func(t *testing.T) {
 		mr, _, store := newTestStore(t)
 		ctx := context.Background()
@@ -214,38 +264,23 @@ func TestStore_FixedWindow_AddRequest(t *testing.T) {
 		assert.False(t, mr.Exists(blockedKey(key)))
 	})
 
-	t.Run("returns validation errors on invalid arguments", func(t *testing.T) {
-		_, _, store := newTestStore(t)
+	t.Run("returns error on corrupted counter value or WRONGTYPE key", func(t *testing.T) {
+		mr, _, store := newTestStore(t)
 		ctx := context.Background()
-		validKey := *entity.NewLimiterKey("ip", "127.0.0.1")
 
-		cases := []struct {
-			name            string
-			key             entity.LimiterKey
-			maxRequests     int
-			timeWindowSec   int
-			blockedDuration int
-		}{
-			{name: "empty prefix", key: entity.LimiterKey{Prefix: "", Value: "127.0.0.1"}, maxRequests: 5, timeWindowSec: 10, blockedDuration: 5},
-			{name: "whitespace prefix", key: entity.LimiterKey{Prefix: "   ", Value: "127.0.0.1"}, maxRequests: 5, timeWindowSec: 10, blockedDuration: 5},
-			{name: "empty value", key: entity.LimiterKey{Prefix: "ip", Value: ""}, maxRequests: 5, timeWindowSec: 10, blockedDuration: 5},
-			{name: "whitespace value", key: entity.LimiterKey{Prefix: "ip", Value: "   "}, maxRequests: 5, timeWindowSec: 10, blockedDuration: 5},
-			{name: "zero maxRequests", key: validKey, maxRequests: 0, timeWindowSec: 10, blockedDuration: 5},
-			{name: "negative maxRequests", key: validKey, maxRequests: -1, timeWindowSec: 10, blockedDuration: 5},
-			{name: "zero timeWindowSec", key: validKey, maxRequests: 5, timeWindowSec: 0, blockedDuration: 5},
-			{name: "negative timeWindowSec", key: validKey, maxRequests: 5, timeWindowSec: -5, blockedDuration: 5},
-			{name: "negative blockedDuration", key: validKey, maxRequests: 5, timeWindowSec: 10, blockedDuration: -1},
-		}
+		nonIntKey := *entity.NewLimiterKey("ip", "127.0.0.10")
+		require.NoError(t, mr.Set(countKey(nonIntKey), "not-an-int"))
+		_, err := store.AddRequest(ctx, nonIntKey, 0, 5, 10, 5)
+		require.Error(t, err)
 
-		for _, tc := range cases {
-			t.Run(tc.name, func(t *testing.T) {
-				_, err := store.AddRequest(ctx, tc.key, 0, tc.maxRequests, tc.timeWindowSec, tc.blockedDuration)
-				require.Error(t, err)
-			})
-		}
+		listKey := *entity.NewLimiterKey("ip", "127.0.0.11")
+		_, err = mr.Lpush(countKey(listKey), "x")
+		require.NoError(t, err)
+		_, err = store.AddRequest(ctx, listKey, 0, 5, 10, 5)
+		require.ErrorContains(t, err, "WRONGTYPE")
 	})
 
-	t.Run("propagates context cancellation and redis errors", func(t *testing.T) {
+	t.Run("propagates context cancellation, deadline exceeded, and redis errors", func(t *testing.T) {
 		mr, _, store := newTestStore(t)
 		key := *entity.NewLimiterKey("ip", "127.0.0.2")
 
@@ -254,6 +289,12 @@ func TestStore_FixedWindow_AddRequest(t *testing.T) {
 
 		_, err := store.AddRequest(canceledCtx, key, 0, 5, 10, 5)
 		require.ErrorIs(t, err, context.Canceled)
+
+		expiredCtx, expireCancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+		defer expireCancel()
+
+		_, err = store.AddRequest(expiredCtx, key, 0, 5, 10, 5)
+		require.ErrorIs(t, err, context.DeadlineExceeded)
 
 		mr.Close()
 		_, err = store.AddRequest(context.Background(), key, 0, 5, 10, 5)

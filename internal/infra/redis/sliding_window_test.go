@@ -2,6 +2,8 @@ package redis
 
 import (
 	"context"
+	"encoding/hex"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -270,8 +272,12 @@ func TestStore_SlidingWindow_AddRequest(t *testing.T) {
 		})
 	})
 
-	t.Run("falls back to current wall clock when timestamp is non-positive", func(t *testing.T) {
-		_, _, store := newSlidingTestStore(t)
+	t.Run("falls back to injected wall clock when timestamp is zero or negative", func(t *testing.T) {
+		mr, client, _ := newSlidingTestStore(t)
+		fixedNow := time.Date(2026, 11, 30, 15, 0, 0, 0, time.UTC)
+		strategy := newSlidingWindowStrategy()
+		strategy.now = func() time.Time { return fixedNow }
+		store := &Store{client: client, strategy: strategy}
 		key := *entity.NewLimiterKey("ip", "10.20.0.4")
 
 		res, err := store.AddRequest(ctx, key, 0, 2, 10, 5)
@@ -279,6 +285,46 @@ func TestStore_SlidingWindow_AddRequest(t *testing.T) {
 		assert.True(t, res.Allowed)
 		assert.Equal(t, 1, res.Remaining)
 		assert.Equal(t, int64(10), res.ResetSeconds)
+		assert.Greater(t, mr.TTL(logKey(key)), time.Duration(0))
+
+		res, err = store.AddRequest(ctx, key, -100, 2, 10, 5)
+		require.NoError(t, err)
+		assert.True(t, res.Allowed)
+		assert.Equal(t, 0, res.Remaining)
+		assert.Equal(t, int64(10), res.ResetSeconds)
+
+		members, err := mr.ZMembers(logKey(key))
+		require.NoError(t, err)
+		assert.Len(t, members, 2)
+		assert.NotEqual(t, members[0], members[1])
+	})
+
+	t.Run("enforces exact 1ms boundary and records distinct members for sequential same-millisecond requests", func(t *testing.T) {
+		mr, _, store := newSlidingTestStore(t)
+		key := *entity.NewLimiterKey("ip", "10.20.0.12")
+
+		res1, err := store.AddRequest(ctx, key, baseMs, 2, 10, 0)
+		require.NoError(t, err)
+		assert.True(t, res1.Allowed)
+		assert.Equal(t, 1, res1.Remaining)
+		assert.Greater(t, mr.TTL(logKey(key)), time.Duration(0))
+
+		res2, err := store.AddRequest(ctx, key, baseMs, 2, 10, 0)
+		require.NoError(t, err)
+		assert.True(t, res2.Allowed)
+		assert.Equal(t, 0, res2.Remaining)
+
+		res3, err := store.AddRequest(ctx, key, baseMs+9999, 2, 10, 0)
+		require.NoError(t, err)
+		assert.False(t, res3.Allowed)
+		assert.Equal(t, int64(1), res3.ResetSeconds)
+		assert.Equal(t, 1, res3.RetryAfterSeconds)
+
+		res4, err := store.AddRequest(ctx, key, baseMs+10000, 2, 10, 0)
+		require.NoError(t, err)
+		assert.True(t, res4.Allowed)
+		assert.Equal(t, 1, res4.Remaining)
+		assert.Equal(t, int64(10), res4.ResetSeconds)
 	})
 
 	t.Run("clamps reset seconds to timeWindowSec under clock skew", func(t *testing.T) {
@@ -307,20 +353,30 @@ func TestStore_SlidingWindow_AddRequest(t *testing.T) {
 
 		_, err := store.AddRequest(ctx, key, baseMs, 5, 10, 10)
 		require.NoError(t, err)
-		require.NoError(t, store.Block(ctx, key, 10))
 
 		require.True(t, mr.Exists(key.String()))
 		require.True(t, mr.Exists(logKey(key)))
-		require.True(t, mr.Exists(blockedKey(key)))
 
 		require.NoError(t, store.ResetKey(ctx, key))
-
 		assert.False(t, mr.Exists(key.String()))
 		assert.False(t, mr.Exists(logKey(key)))
+
+		require.NoError(t, store.Block(ctx, key, 10))
+		require.True(t, mr.Exists(blockedKey(key)))
+		require.NoError(t, store.ResetKey(ctx, key))
 		assert.False(t, mr.Exists(blockedKey(key)))
 	})
 
-	t.Run("propagates context cancellation and redis errors", func(t *testing.T) {
+	t.Run("returns error on WRONGTYPE log key", func(t *testing.T) {
+		mr, _, store := newSlidingTestStore(t)
+		key := *entity.NewLimiterKey("ip", "10.20.0.13")
+
+		require.NoError(t, mr.Set(logKey(key), "not-a-zset"))
+		_, err := store.AddRequest(ctx, key, baseMs, 5, 10, 5)
+		require.ErrorContains(t, err, "WRONGTYPE")
+	})
+
+	t.Run("propagates context cancellation, deadline exceeded, and redis errors", func(t *testing.T) {
 		mr, _, store := newSlidingTestStore(t)
 		key := *entity.NewLimiterKey("ip", "10.20.0.6")
 
@@ -330,10 +386,27 @@ func TestStore_SlidingWindow_AddRequest(t *testing.T) {
 		_, err := store.AddRequest(canceledCtx, key, baseMs, 5, 10, 5)
 		require.ErrorIs(t, err, context.Canceled)
 
+		expiredCtx, expireCancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+		defer expireCancel()
+
+		_, err = store.AddRequest(expiredCtx, key, baseMs, 5, 10, 5)
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+
 		mr.Close()
 		_, err = store.AddRequest(context.Background(), key, baseMs, 5, 10, 5)
 		require.Error(t, err)
 	})
+}
+
+func TestGenerateNonce(t *testing.T) {
+	first := generateNonce()
+	second := generateNonce()
+
+	assert.Len(t, first, 8)
+	assert.Equal(t, strings.ToLower(first), first)
+	_, err := hex.DecodeString(first)
+	assert.NoError(t, err)
+	assert.NotEqual(t, first, second)
 }
 
 func TestStore_SlidingWindow_Concurrency(t *testing.T) {

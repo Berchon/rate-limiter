@@ -216,7 +216,6 @@ func TestInMemoryStore_SlidingWindow_AddRequest(t *testing.T) {
 
 		_, err := store.AddRequest(ctx, key, 0, 5, 10, 30)
 		require.NoError(t, err)
-		require.NoError(t, store.Block(ctx, key, 30))
 
 		store.mu.Lock()
 		assert.True(t, store.strategy.hasState(key.String()))
@@ -228,18 +227,171 @@ func TestInMemoryStore_SlidingWindow_AddRequest(t *testing.T) {
 		assert.False(t, store.strategy.hasState(key.String()))
 		store.mu.Unlock()
 
+		gotCfg, err := store.GetConfigByToken(ctx, "sliding-reset")
+		require.NoError(t, err)
+		assert.Nil(t, gotCfg)
+
+		require.NoError(t, store.Block(ctx, key, 30))
+		require.NoError(t, store.ResetKey(ctx, key))
+
+		status, err := store.IsBlocked(ctx, key)
+		require.NoError(t, err)
+		assert.False(t, status.Blocked)
+
 		res, err := store.AddRequest(ctx, key, 0, 5, 10, 30)
 		require.NoError(t, err)
 		assert.True(t, res.Allowed)
 		assert.Equal(t, 4, res.Remaining)
 	})
 
-	t.Run("clamps reset seconds to window when oldest entry is ahead of now", func(t *testing.T) {
-		now := time.Date(2026, 11, 27, 12, 0, 0, 0, time.UTC)
-		oldest := now.Add(5 * time.Second)
+	t.Run("enforces exact 1ms expiry boundary and allows multiple requests at identical timestamp", func(t *testing.T) {
+		store, clock := newSlidingTestStore(t)
+		key := *entity.NewLimiterKey("ip", "192.168.10.16")
 
-		assert.Equal(t, int64(10), slidingResetSeconds(oldest, now, 10*time.Second))
+		res1, err := store.AddRequest(ctx, key, 0, 2, 10, 0)
+		require.NoError(t, err)
+		assert.True(t, res1.Allowed)
+		assert.Equal(t, 1, res1.Remaining)
+
+		// Second request at the exact same timestamp must be counted independently.
+		res2, err := store.AddRequest(ctx, key, 0, 2, 10, 0)
+		require.NoError(t, err)
+		assert.True(t, res2.Allowed)
+		assert.Equal(t, 0, res2.Remaining)
+
+		clock.Advance(9999 * time.Millisecond)
+		res3, err := store.AddRequest(ctx, key, 0, 2, 10, 0)
+		require.NoError(t, err)
+		assert.False(t, res3.Allowed)
+		assert.Equal(t, int64(1), res3.ResetSeconds)
+
+		clock.Advance(1 * time.Millisecond)
+		res4, err := store.AddRequest(ctx, key, 0, 2, 10, 0)
+		require.NoError(t, err)
+		assert.True(t, res4.Allowed)
+		assert.Equal(t, 1, res4.Remaining)
+		assert.Equal(t, int64(10), res4.ResetSeconds)
 	})
+
+	t.Run("maintains sorted timestamps across backwards clock jump so older entries still prune", func(t *testing.T) {
+		store, clock := newSlidingTestStore(t)
+		key := *entity.NewLimiterKey("ip", "192.168.10.17")
+
+		// Record at t=0, jump backwards to t=-3s, then advance to t=+8s so t=-3s expires while t=0 remains active.
+		res1, err := store.AddRequest(ctx, key, 0, 2, 10, 0)
+		require.NoError(t, err)
+		assert.True(t, res1.Allowed)
+
+		clock.Advance(-3 * time.Second)
+		res2, err := store.AddRequest(ctx, key, 0, 2, 10, 0)
+		require.NoError(t, err)
+		assert.True(t, res2.Allowed)
+		assert.Equal(t, 0, res2.Remaining)
+
+		clock.Advance(11 * time.Second)
+		res3, err := store.AddRequest(ctx, key, 0, 2, 10, 0)
+		require.NoError(t, err)
+		assert.True(t, res3.Allowed)
+		assert.Equal(t, 0, res3.Remaining)
+		assert.Equal(t, int64(2), res3.ResetSeconds)
+	})
+}
+
+func TestInsertSortedTimestamp(t *testing.T) {
+	base := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
+	t1 := base.Add(1 * time.Second)
+	t2 := base.Add(2 * time.Second)
+	t3 := base.Add(3 * time.Second)
+
+	tests := []struct {
+		name    string
+		entries []time.Time
+		now     time.Time
+		want    []time.Time
+	}{
+		{name: "empty slice", entries: nil, now: t1, want: []time.Time{t1}},
+		{name: "monotonic append at end", entries: []time.Time{t1, t2}, now: t3, want: []time.Time{t1, t2, t3}},
+		{name: "equal timestamp at end", entries: []time.Time{t1, t2}, now: t2, want: []time.Time{t1, t2, t2}},
+		{name: "backwards jump inserts at front", entries: []time.Time{t2, t3}, now: t1, want: []time.Time{t1, t2, t3}},
+		{name: "backwards jump inserts in middle", entries: []time.Time{t1, t3}, now: t2, want: []time.Time{t1, t2, t3}},
+		{name: "equal timestamp in middle preserves order", entries: []time.Time{t1, t2, t3}, now: t2, want: []time.Time{t1, t2, t2, t3}},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			in := append([]time.Time(nil), tc.entries...)
+			got := insertSortedTimestamp(in, tc.now)
+			assert.Equal(t, tc.want, got)
+		})
+	}
+}
+
+func TestPruneExpiredTimestamps(t *testing.T) {
+	base := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
+
+	t.Run("empty slice returns empty", func(t *testing.T) {
+		got := pruneExpiredTimestamps(nil, base)
+		assert.Empty(t, got)
+	})
+
+	t.Run("keeps all entries when none are expired", func(t *testing.T) {
+		entries := []time.Time{base.Add(time.Millisecond), base.Add(time.Second)}
+		got := pruneExpiredTimestamps(entries, base)
+		assert.Equal(t, entries, got)
+	})
+
+	t.Run("prunes exact boundary entry equal to windowStart and clears backing tail", func(t *testing.T) {
+		backing := []time.Time{
+			base.Add(-time.Second),
+			base,
+			base.Add(time.Millisecond),
+			base.Add(2 * time.Second),
+		}
+		got := pruneExpiredTimestamps(backing, base)
+		assert.Equal(t, []time.Time{base.Add(time.Millisecond), base.Add(2 * time.Second)}, got)
+		assert.True(t, backing[2].IsZero(), "compacted tail slot must be zeroed")
+		assert.True(t, backing[3].IsZero(), "compacted tail slot must be zeroed")
+	})
+
+	t.Run("prunes all entries when all are expired", func(t *testing.T) {
+		backing := []time.Time{base.Add(-2 * time.Second), base}
+		got := pruneExpiredTimestamps(backing, base)
+		assert.Empty(t, got)
+		assert.True(t, backing[0].IsZero())
+		assert.True(t, backing[1].IsZero())
+	})
+}
+
+func TestSlidingResetSeconds(t *testing.T) {
+	now := time.Date(2026, 11, 27, 12, 0, 0, 0, time.UTC)
+	window := 10 * time.Second
+
+	tests := []struct {
+		name   string
+		oldest time.Time
+		want   int64
+	}{
+		{name: "oldest equals now returns full window", oldest: now, want: 10},
+		{name: "sub-second remaining rounds up", oldest: now.Add(-9500 * time.Millisecond), want: 1},
+		{name: "non-positive remaining floors to 1", oldest: now.Add(-12 * time.Second), want: 1},
+		{name: "oldest ahead of now clamps to window", oldest: now.Add(5 * time.Second), want: 10},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, slidingResetSeconds(tc.oldest, now, window))
+		})
+	}
+}
+
+func TestSlidingWindowStrategy_NonPositiveMaxRequestsDoesNotPanic(t *testing.T) {
+	s := newSlidingWindowStrategy()
+	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
+
+	allowed, remaining, resetSec := s.record("ip:127.0.0.1", now, 0, 10)
+	assert.False(t, allowed)
+	assert.Equal(t, 0, remaining)
+	assert.Equal(t, int64(10), resetSec)
 }
 
 func TestInMemoryStore_SlidingWindow_ConcurrentAccess(t *testing.T) {
