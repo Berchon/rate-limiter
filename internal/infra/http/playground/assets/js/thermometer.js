@@ -1,11 +1,21 @@
 import { computeQuotaUsage } from "./logic.js";
 
-export function createThermometerController(el, state, getActiveBucket, getExpectedLimit) {
+export function createThermometerController(
+  el,
+  state,
+  getActiveBucket,
+  getExpectedLimit,
+  clock = {
+    now: () => performance.now(),
+    setInterval: (fn, ms) => setInterval(fn, ms),
+    clearInterval: (id) => clearInterval(id)
+  }
+) {
   let windowTimer = null;
 
   function stopTicker() {
     if (windowTimer) {
-      clearInterval(windowTimer);
+      clock.clearInterval(windowTimer);
       windowTimer = null;
     }
   }
@@ -28,6 +38,28 @@ export function createThermometerController(el, state, getActiveBucket, getExpec
     el.statRetry.textContent = "—";
   }
 
+  function handleExpiredSnapshot(bucketKey, snapshot, fallbackLimit) {
+    stopTicker();
+    state.bucketSnapshots.delete(bucketKey);
+    const label = snapshot.isBlocked ? "Ready to retry" : "Window reset";
+    renderIdle(snapshot.usage.limit || fallbackLimit, label);
+  }
+
+  function formatPositiveSeconds(raw) {
+    if (raw === null || raw === undefined || String(raw).trim() === "") return "—";
+    const num = Number(raw);
+    return Number.isFinite(num) && num > 0 ? `${num}s` : "—";
+  }
+
+  function renderStaticFooter(snapshot) {
+    stopTicker();
+    el.retryCountdown.textContent = "Idle";
+    el.retryCountdown.className = "ttl-pill tabular";
+    el.ttlBar.style.width = "0%";
+    el.statReset.textContent = formatPositiveSeconds(snapshot.reset);
+    el.statRetry.textContent = formatPositiveSeconds(snapshot.retryAfter);
+  }
+
   function startTicker(bucketKey, snapshot) {
     stopTicker();
     const prefix = snapshot.isBlocked ? "Blocked · retry in" : "Resets in";
@@ -36,18 +68,18 @@ export function createThermometerController(el, state, getActiveBucket, getExpec
       : "ttl-pill ttl-pill-active tabular";
     el.ttlBar.style.background = snapshot.isBlocked ? "var(--err)" : "#60a5fa";
 
+    let keepRunning = true;
     const updateTick = () => {
       if (getActiveBucket() !== bucketKey) {
+        keepRunning = false;
         stopTicker();
         return;
       }
 
-      const leftMs = snapshot.deadline - performance.now();
+      const leftMs = snapshot.deadline - clock.now();
       if (leftMs <= 0) {
-        stopTicker();
-        state.bucketSnapshots.delete(bucketKey);
-        const label = snapshot.isBlocked ? "Ready to retry" : "Window reset";
-        renderIdle(snapshot.usage.limit || getExpectedLimit(), label);
+        keepRunning = false;
+        handleExpiredSnapshot(bucketKey, snapshot, getExpectedLimit());
         return;
       }
 
@@ -60,7 +92,9 @@ export function createThermometerController(el, state, getActiveBucket, getExpec
     };
 
     updateTick();
-    windowTimer = setInterval(updateTick, 100);
+    if (keepRunning) {
+      windowTimer = clock.setInterval(updateTick, 100);
+    }
   }
 
   function renderActiveBucket() {
@@ -73,11 +107,9 @@ export function createThermometerController(el, state, getActiveBucket, getExpec
       return;
     }
 
-    const nowPerf = performance.now();
+    const nowPerf = clock.now();
     if (snapshot.deadline > 0 && nowPerf >= snapshot.deadline) {
-      state.bucketSnapshots.delete(key);
-      const label = snapshot.isBlocked ? "Ready to retry" : "Window reset";
-      renderIdle(snapshot.usage.limit || fallbackLimit, label);
+      handleExpiredSnapshot(key, snapshot, fallbackLimit);
       return;
     }
 
@@ -89,12 +121,7 @@ export function createThermometerController(el, state, getActiveBucket, getExpec
       return;
     }
 
-    stopTicker();
-    el.retryCountdown.textContent = "Idle";
-    el.retryCountdown.className = "ttl-pill tabular";
-    el.ttlBar.style.width = "0%";
-    el.statReset.textContent = snapshot.reset ? `${snapshot.reset}s` : "—";
-    el.statRetry.textContent = snapshot.retryAfter ? `${snapshot.retryAfter}s` : "—";
+    renderStaticFooter(snapshot);
   }
 
   function paintSnapshotStats(snapshot) {
@@ -130,7 +157,7 @@ export function createThermometerController(el, state, getActiveBucket, getExpec
     const isBlocked = status === 429 && retryAfter !== null && Number(retryAfter) > 0;
     const countdownSec = isBlocked ? Number(retryAfter) : reset !== null ? Number(reset) : 0;
     const totalMs = Number.isFinite(countdownSec) && countdownSec > 0 ? countdownSec * 1000 : 0;
-    const deadline = totalMs > 0 ? performance.now() + totalMs : 0;
+    const deadline = totalMs > 0 ? clock.now() + totalMs : 0;
 
     state.bucketSnapshots.set(bucketKey, {
       status,
@@ -148,5 +175,5 @@ export function createThermometerController(el, state, getActiveBucket, getExpec
     renderActiveBucket();
   }
 
-  return { renderActiveBucket, recordSnapshot };
+  return { renderActiveBucket, recordSnapshot, stop: stopTicker };
 }

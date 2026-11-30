@@ -8,12 +8,17 @@ import (
 	"github.com/Berchon/rate-limiter/internal/business/entity"
 	"github.com/Berchon/rate-limiter/internal/business/service"
 	"github.com/Berchon/rate-limiter/internal/business/usecase"
+	"github.com/Berchon/rate-limiter/internal/infra/config"
+	"github.com/Berchon/rate-limiter/internal/infra/di"
+	httpInfra "github.com/Berchon/rate-limiter/internal/infra/http"
 	redisStore "github.com/Berchon/rate-limiter/internal/infra/redis"
 	"github.com/Berchon/rate-limiter/internal/infra/storage"
 	"github.com/alicebob/miniredis/v2"
 	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"net/http"
+	"net/http/httptest"
 )
 
 type storeFactory struct {
@@ -119,6 +124,9 @@ func TestStoreContract(t *testing.T) {
 
 				assert.Error(t, store.SaveTokenConfig(ctx, nil))
 				assert.Error(t, store.SaveTokenConfig(ctx, entity.NewTokenConfig("", 5, 5, 5, 5)))
+				assert.Error(t, store.SaveTokenConfig(ctx, entity.NewTokenConfig("zero-max", 5, 0, 5, 5)))
+				assert.Error(t, store.SaveTokenConfig(ctx, entity.NewTokenConfig("zero-win", 0, 5, 5, 5)))
+				assert.Error(t, store.SaveTokenConfig(ctx, entity.NewTokenConfig("neg-block", 5, 5, -1, 5)))
 				assert.Error(t, store.SaveTokenConfig(ctx, entity.NewTokenConfig("zero-ttl", 5, 5, 5, 0)))
 				assert.Error(t, store.Block(ctx, emptyKey, 5))
 				assert.Error(t, store.Block(ctx, key, 0))
@@ -141,7 +149,10 @@ func TestStoreContract(t *testing.T) {
 				cancel()
 
 				_, err := store.AddRequest(cancelled, key, time.Now().UnixMilli(), 5, 5, 5)
-				assert.Error(t, err)
+				assert.ErrorIs(t, err, context.Canceled)
+
+				_, err = store.GetConfigByToken(cancelled, "")
+				assert.ErrorIs(t, err, context.Canceled)
 			})
 		})
 	}
@@ -171,6 +182,11 @@ func TestUseCaseIsBlocked(t *testing.T) {
 			}, discardLogger())
 
 			now := time.Now()
+			blocked, remaining, err := uc.IsBlocked(ctx, *entity.NewLimiterKey("ip", "203.0.113.9"))
+			require.NoError(t, err)
+			assert.False(t, blocked)
+			assert.Equal(t, 0, remaining)
+
 			decision, err := uc.AllowRequest(ctx, "203.0.113.9", "", now)
 			require.NoError(t, err)
 			assert.True(t, decision.Allowed)
@@ -179,10 +195,33 @@ func TestUseCaseIsBlocked(t *testing.T) {
 			require.NoError(t, err)
 			assert.False(t, decision.Allowed)
 
-			blocked, remaining, err := uc.IsBlocked(ctx, *entity.NewLimiterKey("ip", "203.0.113.9"))
+			blocked, remaining, err = uc.IsBlocked(ctx, *entity.NewLimiterKey("ip", "203.0.113.9"))
 			require.NoError(t, err)
 			assert.True(t, blocked)
 			assert.Positive(t, remaining)
+
+			for _, params := range [][4]int{{0, 5, 5, 10}, {5, 0, 5, 10}, {5, 5, -1, 10}} {
+				_, err = uc.CreateToken(ctx, params[0], params[1], params[2], params[3])
+				assert.Error(t, err, "params %v", params)
+			}
 		})
 	}
+}
+
+func TestDependenciesAndServerWiring(t *testing.T) {
+	_, err := di.BuildDependencies(nil, discardLogger())
+	require.Error(t, err)
+
+	cfg := loadConfigWithOptions(t, "", defaultEnvOptions(config.StorageTypeMemory, config.AlgorithmFixedWindow))
+	deps, err := di.BuildDependencies(cfg, discardLogger())
+	require.NoError(t, err)
+
+	srv := httpInfra.NewServer(cfg, deps, discardLogger())
+	req := httptest.NewRequest(http.MethodGet, "/health", nil)
+	rr := httptest.NewRecorder()
+	srv.Router().ServeHTTP(rr, req)
+	assert.Equal(t, http.StatusOK, rr.Code)
+
+	require.NoError(t, deps.Close())
+	require.NoError(t, deps.Close())
 }

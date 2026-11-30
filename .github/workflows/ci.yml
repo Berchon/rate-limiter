@@ -124,6 +124,21 @@ jobs:
             '
           } >> "$GITHUB_STEP_SUMMARY"
 
+  playground-js-tests:
+    name: Playground JS Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Run Playground JS tests
+        run: make test-js
+
   docker-build:
     name: Docker Build
     runs-on: ubuntu-latest

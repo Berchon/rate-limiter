@@ -46,7 +46,6 @@ func TestRateLimitByIP(t *testing.T) {
 					require.Equal(t, http.StatusOK, rr.Code)
 				}
 
-				// Exceeding the limit for the forwarded client blocks it without affecting the proxy IP.
 				req := httptest.NewRequest(http.MethodGet, "/protected", nil)
 				req.RemoteAddr = "10.1.1.1:1000"
 				req.Header.Set("X-Forwarded-For", "198.51.100.7, 10.1.1.1")
@@ -65,6 +64,48 @@ func TestRateLimitByIP(t *testing.T) {
 
 				assert.Equal(t, http.StatusOK, env.get(t, "2001:db8::1", "").Code)
 			})
+
+			t.Run("canonicalizes equivalent IPv6 representations into the same bucket", func(t *testing.T) {
+				env := setupEnv(t, defaultEnvOptions(mc.storageType, mc.algorithm))
+
+				exhaust(t, env, "2001:0db8:0000:0000:0000:0000:0000:0001", "", ipMaxRequests)
+				assertRateLimited(t, env.get(t, "2001:db8::1", ""))
+			})
+
+			t.Run("falls back to RemoteAddr when X-Forwarded-For is invalid and accepts RemoteAddr without port", func(t *testing.T) {
+				env := setupEnv(t, defaultEnvOptions(mc.storageType, mc.algorithm))
+
+				for range ipMaxRequests {
+					req := httptest.NewRequest(http.MethodGet, "/protected", nil)
+					req.RemoteAddr = "198.51.100.88"
+					req.Header.Set("X-Forwarded-For", "not-an-ip, 10.1.1.1")
+					rr := httptest.NewRecorder()
+					env.router.ServeHTTP(rr, req)
+					require.Equal(t, http.StatusOK, rr.Code)
+				}
+
+				req := httptest.NewRequest(http.MethodGet, "/protected", nil)
+				req.RemoteAddr = "198.51.100.88"
+				rr := httptest.NewRecorder()
+				env.router.ServeHTTP(rr, req)
+				assertRateLimited(t, rr)
+			})
+
+			if mc.storageType == "redis" {
+				t.Run("heals orphan Redis blocked key without TTL instead of locking permanently", func(t *testing.T) {
+					env := setupEnv(t, defaultEnvOptions(mc.storageType, mc.algorithm))
+					require.NoError(t, env.mr.Set("ip:192.0.2.99:blocked", "1"))
+
+					assertRateLimited(t, env.get(t, "192.0.2.99", ""))
+
+					env.advance(expiryMargin(ipBlockedDuration))
+
+					rr := env.get(t, "192.0.2.99", "")
+					require.Equal(t, http.StatusOK, rr.Code)
+					assert.Equal(t, strconv.Itoa(ipMaxRequests), rr.Header().Get("X-RateLimit-Limit"))
+					assert.Equal(t, strconv.Itoa(ipMaxRequests-1), rr.Header().Get("X-RateLimit-Remaining"))
+				})
+			}
 
 			t.Run("unblocks the IP after the block duration expires", func(t *testing.T) {
 				env := setupEnv(t, defaultEnvOptions(mc.storageType, mc.algorithm))
@@ -86,7 +127,6 @@ func TestRateLimitByIP(t *testing.T) {
 				exhaust(t, env, "192.0.2.6", "", 2)
 				assertRateLimited(t, env.get(t, "192.0.2.6", ""))
 
-				// Advance past the 1s block while still inside the original 10s window.
 				env.advance(expiryMargin(1))
 
 				rr := env.get(t, "192.0.2.6", "")

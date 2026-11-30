@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"sync"
 	"time"
 
 	"github.com/Berchon/rate-limiter/internal/business/service"
@@ -29,7 +30,9 @@ type Dependencies struct {
 	PlaygroundHandler   handler.PlaygroundHandler
 	RateLimitMiddleware middleware.RateLimitMiddleware
 
-	closer io.Closer
+	closer    io.Closer
+	closeOnce sync.Once
+	closeErr  error
 }
 
 // BuildDependencies initializes storage according to STORAGE_TYPE and RATE_LIMIT_ALGORITHM,
@@ -57,16 +60,19 @@ func BuildDependencies(cfg *config.Config, logger *slog.Logger) (*Dependencies, 
 }
 
 // Close releases external resources owned by the dependency container, such as the Redis client.
+// Subsequent calls are idempotent and return the cached close result.
 func (d *Dependencies) Close() error {
 	if d == nil || d.closer == nil {
 		return nil
 	}
 
-	if err := d.closer.Close(); err != nil {
-		return fmt.Errorf("closing storage client: %w", err)
-	}
+	d.closeOnce.Do(func() {
+		if err := d.closer.Close(); err != nil {
+			d.closeErr = fmt.Errorf("closing storage client: %w", err)
+		}
+	})
 
-	return nil
+	return d.closeErr
 }
 
 func resolveLogger(logger *slog.Logger) *slog.Logger {

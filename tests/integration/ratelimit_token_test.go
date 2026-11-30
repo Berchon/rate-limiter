@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -18,7 +19,6 @@ func TestRateLimitByToken(t *testing.T) {
 				env := setupEnv(t, defaultEnvOptions(mc.storageType, mc.algorithm))
 				token := env.createToken(t, 2, 8, 3, 30)
 
-				// 8 requests exceed the IP limit (5) but fit within the token limit (8).
 				for i := 1; i <= 8; i++ {
 					rr := env.get(t, "192.0.2.20", token)
 					require.Equal(t, http.StatusOK, rr.Code, "request %d", i)
@@ -75,10 +75,17 @@ func TestRateLimitByToken(t *testing.T) {
 				require.Equal(t, http.StatusOK, rr.Code)
 				assert.Equal(t, "0", rr.Header().Get("X-RateLimit-Remaining"))
 
-				// Neither raw token nor repeated-prefix variations can bypass the active block.
 				assertRateLimited(t, env.get(t, "192.0.2.29", token))
 				assertRateLimited(t, env.get(t, "192.0.2.29", "token:token:"+token))
 				assertRateLimited(t, env.get(t, "192.0.2.29", "  token: token: "+token+"  "))
+			})
+
+			t.Run("falls back to IP limits when API_KEY is empty after prefix normalization", func(t *testing.T) {
+				env := setupEnv(t, defaultEnvOptions(mc.storageType, mc.algorithm))
+
+				rr := env.get(t, "192.0.2.34", "token:   ")
+				require.Equal(t, http.StatusOK, rr.Code)
+				assert.Equal(t, strconv.Itoa(ipMaxRequests), rr.Header().Get("X-RateLimit-Limit"))
 			})
 
 			t.Run("falls back to IP limits when the token is unknown", func(t *testing.T) {
@@ -201,6 +208,39 @@ func TestCreateAPIKeyValidation(t *testing.T) {
 				env.router.ServeHTTP(rr, req)
 
 				assert.Equal(t, http.StatusBadRequest, rr.Code)
+			})
+
+			t.Run("unknown JSON fields", func(t *testing.T) {
+				req := httptest.NewRequest(http.MethodPost, "/api-key", bytes.NewBufferString(`{"time_window":5,"max_requests":5,"blocked_duration":5,"token_ttl":10,"extra":1}`))
+				rr := httptest.NewRecorder()
+				env.router.ServeHTTP(rr, req)
+
+				assert.Equal(t, http.StatusBadRequest, rr.Code)
+			})
+
+			t.Run("trailing JSON data", func(t *testing.T) {
+				req := httptest.NewRequest(http.MethodPost, "/api-key", bytes.NewBufferString(`{"time_window":5,"max_requests":5,"blocked_duration":5,"token_ttl":10}{"extra":1}`))
+				rr := httptest.NewRecorder()
+				env.router.ServeHTTP(rr, req)
+
+				assert.Equal(t, http.StatusBadRequest, rr.Code)
+			})
+
+			t.Run("empty body", func(t *testing.T) {
+				req := httptest.NewRequest(http.MethodPost, "/api-key", http.NoBody)
+				rr := httptest.NewRecorder()
+				env.router.ServeHTTP(rr, req)
+
+				assert.Equal(t, http.StatusBadRequest, rr.Code)
+			})
+
+			t.Run("oversized body returns 413", func(t *testing.T) {
+				oversized := `{"time_window":5,"max_requests":5,"blocked_duration":5,"token_ttl":10,"pad":"` + strings.Repeat("a", (1<<20)+64) + `"}`
+				req := httptest.NewRequest(http.MethodPost, "/api-key", bytes.NewBufferString(oversized))
+				rr := httptest.NewRecorder()
+				env.router.ServeHTTP(rr, req)
+
+				assert.Equal(t, http.StatusRequestEntityTooLarge, rr.Code)
 			})
 		})
 	}

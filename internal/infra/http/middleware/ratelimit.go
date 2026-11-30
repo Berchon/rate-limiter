@@ -44,7 +44,7 @@ func (m *rateLimitMiddleware) Handle(next stdhttp.Handler) stdhttp.Handler {
 	return stdhttp.HandlerFunc(func(w stdhttp.ResponseWriter, r *stdhttp.Request) {
 		ip := extractClientIP(r)
 		token := r.Header.Get(apiKeyHeader)
-		hasToken := token != ""
+		hasToken := entity.NormalizeTokenID(token) != ""
 
 		decision, err := m.limiter.AllowRequest(r.Context(), ip, token, time.Now())
 		if err != nil {
@@ -60,22 +60,32 @@ func (m *rateLimitMiddleware) Handle(next stdhttp.Handler) stdhttp.Handler {
 		setRateLimitHeaders(w, decision)
 
 		if !decision.Allowed {
-			if decision.RetryAfterSeconds > 0 {
-				w.Header().Set("Retry-After", strconv.Itoa(decision.RetryAfterSeconds))
-			}
-
-			m.logger.WarnContext(r.Context(), "request rate limited",
-				"ip", ip,
-				"has_token", hasToken,
-				"reason", decision.Reason,
-				"retry_after_sec", decision.RetryAfterSeconds,
-			)
-			WriteRateLimitExceeded(w)
+			m.handleRateLimitExceeded(w, r, ip, hasToken, decision)
 			return
 		}
 
 		next.ServeHTTP(w, r)
 	})
+}
+
+func (m *rateLimitMiddleware) handleRateLimitExceeded(
+	w stdhttp.ResponseWriter,
+	r *stdhttp.Request,
+	ip string,
+	hasToken bool,
+	decision *entity.RateLimitDecision,
+) {
+	if decision.RetryAfterSeconds > 0 {
+		w.Header().Set("Retry-After", strconv.Itoa(decision.RetryAfterSeconds))
+	}
+
+	m.logger.WarnContext(r.Context(), "request rate limited",
+		"ip", ip,
+		"has_token", hasToken,
+		"reason", decision.Reason,
+		"retry_after_sec", decision.RetryAfterSeconds,
+	)
+	WriteRateLimitExceeded(w)
 }
 
 func (m *rateLimitMiddleware) handleEvaluationFailure(
@@ -112,20 +122,23 @@ func setRateLimitHeaders(w stdhttp.ResponseWriter, decision *entity.RateLimitDec
 	w.Header().Set("X-RateLimit-Reset", strconv.FormatInt(decision.ResetSeconds, 10))
 }
 
-// extractClientIP resolves the client IP address from X-Forwarded-For or falls back to RemoteAddr.
+// extractClientIP resolves and canonicalizes the client IP address from X-Forwarded-For or falls back to RemoteAddr.
 func extractClientIP(r *stdhttp.Request) string {
 	xff := r.Header.Get("X-Forwarded-For")
 	if xff != "" {
 		parts := strings.Split(xff, ",")
 		clientIP := strings.TrimSpace(parts[0])
-		if net.ParseIP(clientIP) != nil {
-			return clientIP
+		if parsed := net.ParseIP(clientIP); parsed != nil {
+			return parsed.String()
 		}
 	}
 
 	ip, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
-		return r.RemoteAddr
+		ip = strings.TrimSpace(r.RemoteAddr)
+	}
+	if parsed := net.ParseIP(ip); parsed != nil {
+		return parsed.String()
 	}
 	return ip
 }

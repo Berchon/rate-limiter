@@ -42,52 +42,66 @@ type server struct {
 	addr string
 }
 
+type serverSettings struct {
+	addr              string
+	readHeaderTimeout time.Duration
+	readTimeout       time.Duration
+	writeTimeout      time.Duration
+	idleTimeout       time.Duration
+}
+
 // NewServer creates an HTTP server instance with explicit timeouts and registers application routes.
 func NewServer(cfg *config.Config, deps *di.Dependencies, logger *slog.Logger) Server {
 	if logger == nil {
 		logger = slog.Default()
 	}
 
-	port := defaultPort
-	readHeaderTimeout := defaultReadHeaderTimeout
-	readTimeout := defaultReadTimeout
-	writeTimeout := defaultWriteTimeout
-	idleTimeout := defaultIdleTimeout
-
-	if cfg != nil {
-		if cfg.Port != "" {
-			port = cfg.Port
-		}
-		if cfg.HTTPReadHeaderTimeout > 0 {
-			readHeaderTimeout = cfg.HTTPReadHeaderTimeout
-		}
-		if cfg.HTTPReadTimeout > 0 {
-			readTimeout = cfg.HTTPReadTimeout
-		}
-		if cfg.HTTPWriteTimeout > 0 {
-			writeTimeout = cfg.HTTPWriteTimeout
-		}
-		if cfg.HTTPIdleTimeout > 0 {
-			idleTimeout = cfg.HTTPIdleTimeout
-		}
-	}
-
+	settings := resolveServerSettings(cfg)
 	router := routes.RegisterRoutes(chi.NewRouter(), deps)
-	addr := fmt.Sprintf(":%s", port)
 
 	return &server{
 		router: router,
 		logger: logger,
-		addr:   addr,
+		addr:   settings.addr,
 		srv: &http.Server{
-			Addr:              addr,
+			Addr:              settings.addr,
 			Handler:           router,
-			ReadHeaderTimeout: readHeaderTimeout,
-			ReadTimeout:       readTimeout,
-			WriteTimeout:      writeTimeout,
-			IdleTimeout:       idleTimeout,
+			ReadHeaderTimeout: settings.readHeaderTimeout,
+			ReadTimeout:       settings.readTimeout,
+			WriteTimeout:      settings.writeTimeout,
+			IdleTimeout:       settings.idleTimeout,
 		},
 	}
+}
+
+func resolveServerSettings(cfg *config.Config) serverSettings {
+	settings := serverSettings{
+		addr:              fmt.Sprintf(":%s", defaultPort),
+		readHeaderTimeout: defaultReadHeaderTimeout,
+		readTimeout:       defaultReadTimeout,
+		writeTimeout:      defaultWriteTimeout,
+		idleTimeout:       defaultIdleTimeout,
+	}
+	if cfg == nil {
+		return settings
+	}
+
+	if cfg.Port != "" {
+		settings.addr = fmt.Sprintf(":%s", cfg.Port)
+	}
+	settings.readHeaderTimeout = durationOrDefault(cfg.HTTPReadHeaderTimeout, settings.readHeaderTimeout)
+	settings.readTimeout = durationOrDefault(cfg.HTTPReadTimeout, settings.readTimeout)
+	settings.writeTimeout = durationOrDefault(cfg.HTTPWriteTimeout, settings.writeTimeout)
+	settings.idleTimeout = durationOrDefault(cfg.HTTPIdleTimeout, settings.idleTimeout)
+
+	return settings
+}
+
+func durationOrDefault(value, fallback time.Duration) time.Duration {
+	if value > 0 {
+		return value
+	}
+	return fallback
 }
 
 // Start binds the configured TCP address and serves HTTP requests until Stop is called.
@@ -112,11 +126,13 @@ func (s *server) Start() error {
 }
 
 // Stop gracefully shuts down the HTTP server using the provided context.
+// If graceful shutdown fails, it forces Close so Start unblocks promptly.
 func (s *server) Stop(ctx context.Context) error {
 	s.logger.Info("shutting down http server", "addr", s.Addr())
 
 	if err := s.srv.Shutdown(ctx); err != nil {
-		return fmt.Errorf("shutting down http server: %w", err)
+		closeErr := s.srv.Close()
+		return errors.Join(fmt.Errorf("shutting down http server: %w", err), closeErr)
 	}
 
 	return nil

@@ -14,10 +14,11 @@ INTEGRATION_MIN_COV ?= 85
 COV_EXCLUDE := /mock/
 
 GOLANGCI_LINT ?= golangci-lint
+NODE ?= node
 MOCKERY_VERSION ?= v3.9.2
 MOCKERY ?= go run github.com/vektra/mockery/v3@$(MOCKERY_VERSION)
 
-.PHONY: build run test test-unit test-integration bench coverage lint mocks setup-hooks docker-up docker-down clean
+.PHONY: build run test test-unit test-integration test-js bench coverage lint mocks setup-hooks docker-up docker-down clean
 
 build:
 	@mkdir -p $(BIN_DIR)
@@ -47,6 +48,10 @@ test-integration:
 	@cov=$$(go tool cover -func=$(INTEGRATION_COV_FILE) | awk '/^total:/ {gsub(/%/, "", $$3); print $$3}'); \
 	echo "Integration coverage: $${cov:-0}% (minimum: $(INTEGRATION_MIN_COV)%)"; \
 	awk -v cov="$${cov:-0}" -v min="$(INTEGRATION_MIN_COV)" 'BEGIN { if (cov + 0 < min + 0) { printf "FAIL: integration coverage %.2f%% is below minimum %.2f%%\n", cov, min; exit 1 } }'
+
+test-js:
+	@command -v $(NODE) >/dev/null 2>&1 || { echo "Error: node not found in PATH"; exit 1; }
+	$(NODE) --test ./internal/infra/http/playground/*_test.mjs
 
 coverage:
 	go test -race -covermode=atomic -coverpkg=./internal/... -coverprofile=$(TOTAL_COV_FILE) ./...
