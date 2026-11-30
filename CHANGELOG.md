@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-11-30
+
 ### Added
 - Bilingual portfolio-grade documentation in `README.md` (English) and `README.pt-BR.md` (Brazilian Portuguese) with language switcher links, Render production/staging Live Demo URLs, Clean Architecture and Redis Lua sequence Mermaid diagrams, full environment variable and HTTP header references, Dev Container 1-click setup guide, testing pyramid breakdown, and CI/CD & tooling documentation (`T15`).
 - Business-rule, boundary, and integration test coverage across `tests/integration/`, `internal/infra/http/playground` (`api_test.mjs`, `state_test.mjs`, and expanded `logic_test.mjs`, `dom_test.mjs`, `thermometer_test.mjs`, `embed_test.go`), plus `make test-js` integrated into `Makefile`, `.github/workflows/ci.yml`, and `.githooks/pre-commit` (`OPT-11c`).
