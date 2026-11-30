@@ -60,7 +60,9 @@ func (r *Store) SaveTokenConfig(ctx context.Context, cfg *entity.TokenConfig) er
 		return fmt.Errorf("saving token config: %w", err)
 	}
 
-	data, err := json.Marshal(cfg)
+	stored := *cfg
+	stored.Token = rawToken
+	data, err := json.Marshal(&stored)
 	if err != nil {
 		return fmt.Errorf("marshaling token config: %w", err)
 	}
@@ -75,6 +77,9 @@ func (r *Store) SaveTokenConfig(ctx context.Context, cfg *entity.TokenConfig) er
 // GetConfigByToken retrieves a token configuration from Redis, returning nil if absent or expired.
 func (r *Store) GetConfigByToken(ctx context.Context, token string) (*entity.TokenConfig, error) {
 	if err := r.validateClient(); err != nil {
+		return nil, fmt.Errorf("getting token config: %w", err)
+	}
+	if err := ctx.Err(); err != nil {
 		return nil, fmt.Errorf("getting token config: %w", err)
 	}
 
@@ -132,7 +137,10 @@ func (r *Store) Block(ctx context.Context, key entity.LimiterKey, durationSec in
 	}
 
 	ttl := time.Duration(durationSec) * time.Second
-	if err := r.client.Set(ctx, blockedKey(key), 1, ttl).Err(); err != nil {
+	pipe := r.client.TxPipeline()
+	pipe.Set(ctx, blockedKey(key), 1, ttl)
+	pipe.Del(ctx, countKey(key), logKey(key))
+	if _, err := pipe.Exec(ctx); err != nil {
 		return fmt.Errorf("blocking key %s: %w", key.String(), err)
 	}
 	return nil
@@ -212,6 +220,15 @@ func validateTokenConfig(cfg *entity.TokenConfig) (string, error) {
 	if rawToken == "" {
 		return "", errors.New("token cannot be empty")
 	}
+	if cfg.MaxRequests <= 0 {
+		return "", fmt.Errorf("maxRequests must be positive, got %d", cfg.MaxRequests)
+	}
+	if cfg.TimeWindowSeconds <= 0 {
+		return "", fmt.Errorf("timeWindowSec must be positive, got %d", cfg.TimeWindowSeconds)
+	}
+	if cfg.BlockedDurationSeconds < 0 {
+		return "", fmt.Errorf("blockedDuration cannot be negative, got %d", cfg.BlockedDurationSeconds)
+	}
 	if cfg.TokenTTLSeconds <= 0 {
 		return "", fmt.Errorf("token TTL must be positive, got %d", cfg.TokenTTLSeconds)
 	}
@@ -234,6 +251,12 @@ func validateAddRequestArgs(maxRequests, timeWindowSec, blockedDuration int) err
 func parseAddRequestResult(key entity.LimiterKey, res []int64) (service.AddRequestResult, error) {
 	if len(res) != 4 {
 		return service.AddRequestResult{}, fmt.Errorf("executing rate-limit script for %s: unexpected result length %d", key.String(), len(res))
+	}
+	if res[0] != 0 && res[0] != 1 {
+		return service.AddRequestResult{}, fmt.Errorf("executing rate-limit script for %s: invalid allowed flag %d", key.String(), res[0])
+	}
+	if res[1] < 0 || res[2] < 0 || res[3] < 0 {
+		return service.AddRequestResult{}, fmt.Errorf("executing rate-limit script for %s: negative counter in result %v", key.String(), res)
 	}
 
 	return service.AddRequestResult{
