@@ -20,24 +20,20 @@ func TestAlgorithmDifferentialBehavior(t *testing.T) {
 				env := setupEnv(t, defaultEnvOptions(storageType, config.AlgorithmSlidingWindow))
 				token := env.createToken(t, 2, 2, 1, 30)
 
-				// Request 1 at t=0 -> allowed (1 remaining).
 				rr := env.get(t, "192.0.2.71", token)
 				require.Equal(t, http.StatusOK, rr.Code)
 				assert.Equal(t, "1", rr.Header().Get("X-RateLimit-Remaining"))
 
-				// Request 2 at t=1.1s -> allowed (0 remaining).
 				time.Sleep(1100 * time.Millisecond)
 				rr = env.get(t, "192.0.2.71", token)
 				require.Equal(t, http.StatusOK, rr.Code)
 				assert.Equal(t, "0", rr.Header().Get("X-RateLimit-Remaining"))
 
-				// At t=2.2s, Request 1 has slid out of the 2s window, but Request 2 (at 1.1s) is still active.
 				time.Sleep(1100 * time.Millisecond)
 				rr = env.get(t, "192.0.2.71", token)
 				require.Equal(t, http.StatusOK, rr.Code)
 				assert.Equal(t, "0", rr.Header().Get("X-RateLimit-Remaining"))
 
-				// Request 4 immediately at t=2.2s must be rejected (2 requests already in [0.2s, 2.2s]).
 				assertRateLimited(t, env.get(t, "192.0.2.71", token))
 			})
 
@@ -45,18 +41,15 @@ func TestAlgorithmDifferentialBehavior(t *testing.T) {
 				env := setupEnv(t, defaultEnvOptions(storageType, config.AlgorithmFixedWindow))
 				token := env.createToken(t, 2, 2, 1, 30)
 
-				// Request 1 at t=0 starts the 2s fixed window -> allowed (1 remaining).
 				rr := env.get(t, "192.0.2.72", token)
 				require.Equal(t, http.StatusOK, rr.Code)
 				assert.Equal(t, "1", rr.Header().Get("X-RateLimit-Remaining"))
 
-				// Request 2 at t=1.1s consumes the remaining slot in the first fixed window.
 				env.advance(1100 * time.Millisecond)
 				rr = env.get(t, "192.0.2.72", token)
 				require.Equal(t, http.StatusOK, rr.Code)
 				assert.Equal(t, "0", rr.Header().Get("X-RateLimit-Remaining"))
 
-				// At t=2.2s, the discrete 2s window has expired, so a brand-new full quota (2) is available.
 				env.advance(1100 * time.Millisecond)
 				rr = env.get(t, "192.0.2.72", token)
 				require.Equal(t, http.StatusOK, rr.Code)
@@ -139,10 +132,8 @@ func TestNaturalWindowResetWithoutBlocking(t *testing.T) {
 		t.Run(mc.name, func(t *testing.T) {
 			env := setupEnv(t, defaultEnvOptions(mc.storageType, mc.algorithm))
 
-			// Consume exact quota without exceeding it (no block triggered).
 			exhaust(t, env, "192.0.2.80", "", ipMaxRequests)
 
-			// Wait for the time window to expire naturally.
 			env.advance(expiryMargin(ipTimeWindowSec))
 
 			rr := env.get(t, "192.0.2.80", "")

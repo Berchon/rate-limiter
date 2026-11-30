@@ -225,7 +225,6 @@ func TestPlaygroundEndpoints(t *testing.T) {
 			"/assets/js/main.js",
 		}
 
-		// 1. Multiple playground requests must not consume /protected quota.
 		for _, p := range playgroundPaths {
 			rec := env.do(t, http.MethodGet, p, clientIP, "", nil)
 			require.Equal(t, http.StatusOK, rec.Code)
@@ -235,14 +234,12 @@ func TestPlaygroundEndpoints(t *testing.T) {
 		require.Equal(t, http.StatusOK, firstProtected.Code)
 		assert.Equal(t, strconv.Itoa(opts.ipMaxRequests-1), firstProtected.Header().Get("X-RateLimit-Remaining"))
 
-		// 2. Exhaust /protected quota until blocked (429).
 		secondProtected := env.do(t, http.MethodGet, "/protected", clientIP, "", nil)
 		require.Equal(t, http.StatusOK, secondProtected.Code)
 
 		blockedProtected := env.do(t, http.MethodGet, "/protected", clientIP, "", nil)
 		require.Equal(t, http.StatusTooManyRequests, blockedProtected.Code)
 
-		// 3. Playground routes must remain 200 OK while the client IP is blocked on /protected.
 		for _, p := range playgroundPaths {
 			rec := env.do(t, http.MethodGet, p, clientIP, "", nil)
 			assert.Equal(t, http.StatusOK, rec.Code, "playground path %s should remain accessible while IP is blocked", p)
@@ -256,11 +253,9 @@ func TestPlaygroundEndpoints(t *testing.T) {
 		env := setupEnv(t, opts)
 		clientIP := "198.51.100.102"
 
-		// Exhaust and block client IP.
 		require.Equal(t, http.StatusOK, env.do(t, http.MethodGet, "/protected", clientIP, "", nil).Code)
 		require.Equal(t, http.StatusTooManyRequests, env.do(t, http.MethodGet, "/protected", clientIP, "", nil).Code)
 
-		// Generate a token via POST /api-key (as the playground studio does).
 		createRec := env.do(t, http.MethodPost, "/api-key", clientIP, "", dto.CreateAPIKeyRequest{
 			TimeWindow:      5,
 			MaxRequests:     2,
@@ -273,7 +268,6 @@ func TestPlaygroundEndpoints(t *testing.T) {
 		require.NoError(t, json.Unmarshal(createRec.Body.Bytes(), &tokenResp))
 		require.NotEmpty(t, tokenResp.Token)
 
-		// Token overrides the blocked IP and gets its own 2-request quota.
 		req1 := env.do(t, http.MethodGet, "/protected", clientIP, tokenResp.Token, nil)
 		require.Equal(t, http.StatusOK, req1.Code)
 		assert.Equal(t, "2", req1.Header().Get("X-RateLimit-Limit"))
@@ -283,12 +277,10 @@ func TestPlaygroundEndpoints(t *testing.T) {
 		require.Equal(t, http.StatusOK, req2.Code)
 		assert.Equal(t, "0", req2.Header().Get("X-RateLimit-Remaining"))
 
-		// 3rd request blocks the token and emits Retry-After.
 		req3 := env.do(t, http.MethodGet, "/protected", clientIP, tokenResp.Token, nil)
 		require.Equal(t, http.StatusTooManyRequests, req3.Code)
 		assert.NotEmpty(t, req3.Header().Get("Retry-After"))
 
-		// Advance Redis clock past the token block duration; token recovers while IP remains blocked.
 		env.advance(expiryMargin(4))
 
 		recovered := env.do(t, http.MethodGet, "/protected", clientIP, tokenResp.Token, nil)

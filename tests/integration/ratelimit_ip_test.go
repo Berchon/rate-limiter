@@ -46,7 +46,6 @@ func TestRateLimitByIP(t *testing.T) {
 					require.Equal(t, http.StatusOK, rr.Code)
 				}
 
-				// Exceeding the limit for the forwarded client blocks it without affecting the proxy IP.
 				req := httptest.NewRequest(http.MethodGet, "/protected", nil)
 				req.RemoteAddr = "10.1.1.1:1000"
 				req.Header.Set("X-Forwarded-For", "198.51.100.7, 10.1.1.1")
@@ -86,7 +85,6 @@ func TestRateLimitByIP(t *testing.T) {
 				exhaust(t, env, "192.0.2.6", "", 2)
 				assertRateLimited(t, env.get(t, "192.0.2.6", ""))
 
-				// Advance past the 1s block while still inside the original 10s window.
 				env.advance(expiryMargin(1))
 
 				rr := env.get(t, "192.0.2.6", "")

@@ -18,7 +18,6 @@ func TestRateLimitByToken(t *testing.T) {
 				env := setupEnv(t, defaultEnvOptions(mc.storageType, mc.algorithm))
 				token := env.createToken(t, 2, 8, 3, 30)
 
-				// 8 requests exceed the IP limit (5) but fit within the token limit (8).
 				for i := 1; i <= 8; i++ {
 					rr := env.get(t, "192.0.2.20", token)
 					require.Equal(t, http.StatusOK, rr.Code, "request %d", i)
@@ -75,7 +74,6 @@ func TestRateLimitByToken(t *testing.T) {
 				require.Equal(t, http.StatusOK, rr.Code)
 				assert.Equal(t, "0", rr.Header().Get("X-RateLimit-Remaining"))
 
-				// Neither raw token nor repeated-prefix variations can bypass the active block.
 				assertRateLimited(t, env.get(t, "192.0.2.29", token))
 				assertRateLimited(t, env.get(t, "192.0.2.29", "token:token:"+token))
 				assertRateLimited(t, env.get(t, "192.0.2.29", "  token: token: "+token+"  "))

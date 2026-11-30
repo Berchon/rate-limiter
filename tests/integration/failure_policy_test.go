@@ -136,11 +136,9 @@ func TestFailOpenStillEnforcesRateLimitsWhenHealthy(t *testing.T) {
 			opts.failOpen = true
 			env := setupEnv(t, opts)
 
-			// IP limit still returns 429 even with FAIL_OPEN=true.
 			exhaust(t, env, "192.0.2.55", "", ipMaxRequests)
 			assertRateLimited(t, env.get(t, "192.0.2.55", ""))
 
-			// Token limit still returns 429 even with FAIL_OPEN=true.
 			token := env.createToken(t, 5, 2, 3, 30)
 			exhaust(t, env, "192.0.2.56", token, 2)
 			assertRateLimited(t, env.get(t, "192.0.2.56", token))
