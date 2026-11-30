@@ -23,4 +23,7 @@ make test-unit
 echo "[pre-commit] Running integration tests (make test-integration)..."
 make test-integration
 
+echo "[pre-commit] Running Playground JS tests (make test-js)..."
+make test-js
+
 echo "[pre-commit] All quality gates passed."
