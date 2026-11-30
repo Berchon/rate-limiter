@@ -28,15 +28,16 @@ func RegisterRoutes(router *chi.Mux, deps *di.Dependencies) *chi.Mux {
 
 	router.Group(func(r chi.Router) {
 		r.Use(deps.RateLimitMiddleware.Handle)
-
-		r.Get("/protected", func(w http.ResponseWriter, r *http.Request) {
-			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-			w.WriteHeader(http.StatusOK)
-			if _, err := w.Write([]byte("protected content")); err != nil {
-				slog.Default().ErrorContext(r.Context(), "failed to write protected response", "error", err)
-			}
-		})
+		r.Get("/protected", handleProtected)
 	})
 
 	return router
+}
+
+func handleProtected(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.WriteHeader(http.StatusOK)
+	if _, err := w.Write([]byte("protected content")); err != nil {
+		slog.Default().ErrorContext(r.Context(), "failed to write protected response", "error", err)
+	}
 }
