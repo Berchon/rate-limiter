@@ -34,8 +34,8 @@ for ((round = 1; round <= REQUESTS_PER_IP; round++)); do
       printf "ERR  [%s] round #%d -> HTTP %s" "$ip" "$round" "$http_code"
     fi
 
-    cnt=$($REDIS_CLI GET "ip:${ip}" 2>/dev/null || true)
-    ttl=$($REDIS_CLI TTL "ip:${ip}" 2>/dev/null || echo "-2")
+    cnt=$($REDIS_CLI GET "ip:${ip}:count" 2>/dev/null || true)
+    ttl=$($REDIS_CLI TTL "ip:${ip}:count" 2>/dev/null || echo "-2")
     blk_ttl=$($REDIS_CLI TTL "ip:${ip}:blocked" 2>/dev/null || echo "-2")
     echo " | count=${cnt:-0} ttl=${ttl} blocked_ttl=${blk_ttl}"
 
@@ -47,10 +47,10 @@ echo ""
 echo "----------------------------------------"
 echo "Final Redis state (counters and blocks):"
 for ip in "${IP_LIST[@]}"; do
-  cnt=$($REDIS_CLI GET "ip:${ip}" 2>/dev/null || true)
+  cnt=$($REDIS_CLI GET "ip:${ip}:count" 2>/dev/null || true)
   blk=$($REDIS_CLI GET "ip:${ip}:blocked" 2>/dev/null || true)
   blk_ttl=$($REDIS_CLI TTL "ip:${ip}:blocked" 2>/dev/null || echo "-2")
-  ttl=$($REDIS_CLI TTL "ip:${ip}" 2>/dev/null || echo "-2")
+  ttl=$($REDIS_CLI TTL "ip:${ip}:count" 2>/dev/null || echo "-2")
   echo "IP: $ip | count=${cnt:-0} | ttl=${ttl} | blocked=${blk:-no} | blocked_ttl=${blk_ttl}"
 done
 

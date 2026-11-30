@@ -55,10 +55,21 @@ export function setClampedText(node, text) {
   node.title = text;
 }
 
+const copyButtonState = new WeakMap();
+
 export async function copyWithFeedback(button, text) {
   if (!text) return;
 
-  const previousLabel = button.textContent;
+  let entry = copyButtonState.get(button);
+  if (!entry) {
+    entry = { originalLabel: button.textContent, timer: null };
+    copyButtonState.set(button, entry);
+  }
+  if (entry.timer) {
+    clearTimeout(entry.timer);
+    entry.timer = null;
+  }
+
   try {
     if (!navigator.clipboard || typeof navigator.clipboard.writeText !== "function") {
       throw new Error("clipboard unavailable");
@@ -69,8 +80,9 @@ export async function copyWithFeedback(button, text) {
     button.textContent = "Copy failed";
   }
 
-  setTimeout(() => {
-    button.textContent = previousLabel;
+  entry.timer = setTimeout(() => {
+    button.textContent = entry.originalLabel;
+    entry.timer = null;
   }, 1100);
 }
 

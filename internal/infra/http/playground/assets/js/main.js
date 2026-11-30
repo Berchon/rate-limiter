@@ -2,13 +2,16 @@ import { createAPIKey, fetchHealth, fetchProtected, fetchRuntimeConfig } from ".
 import { buildEmptyState, buildStreamRow, copyWithFeedback, queryElements, setClampedText } from "./dom.js";
 import {
   buildCurlCommand,
+  clampBurstCount,
   classifyHttpStatus,
   computeTimerHop,
+  isTokenExpired,
   resolveActiveBucketKey,
   resolveEffectiveBucket,
   resolvePolicyBanner,
   resolveStreamMode,
   resolveTokenMeta,
+  sanitizeTokenInput,
   summarizeStream
 } from "./logic.js";
 import { createPlaygroundState } from "./state.js";
@@ -19,7 +22,7 @@ const state = createPlaygroundState();
 let tokenExpiryTimer = null;
 
 function currentToken() {
-  return el.inputToken.value.trim();
+  return sanitizeTokenInput(el.inputToken.value);
 }
 
 function activeBucket() {
@@ -36,7 +39,7 @@ function activeBucket() {
 function expectedLimitForActiveBucket() {
   const token = currentToken();
   const known = state.knownTokens.get(token);
-  if (el.toggleApiKey.checked && token !== "" && state.tokenLimitingEnabled && known && known.expiresAtMs > Date.now()) {
+  if (el.toggleApiKey.checked && token !== "" && state.tokenLimitingEnabled && known && !isTokenExpired(known, Date.now())) {
     return known.maxRequests;
   }
   return state.ipMaxConfigured;
@@ -53,7 +56,7 @@ async function checkHealth() {
   setHealthBadge("Checking...", "neutral");
   try {
     const { ok, status, latencyMs, data } = await fetchHealth();
-    if (ok && data.status) {
+    if (ok && data && data.status) {
       setHealthBadge(`${data.status} · ${latencyMs}ms`, "ok");
     } else {
       setHealthBadge(`HTTP ${status}`, "err");
@@ -105,7 +108,7 @@ function syncPolicyAndCurl() {
   const token = currentToken();
   const toggleOn = el.toggleApiKey.checked;
   const known = state.knownTokens.get(token);
-  const isKnownExpired = Boolean(known && known.expiresAtMs <= Date.now());
+  const isKnownExpired = isTokenExpired(known, Date.now());
 
   el.btnCopyToken.disabled = token === "";
 
@@ -181,7 +184,8 @@ async function requestNewToken() {
   try {
     const { ok, status, data } = await createAPIKey(readTokenFormPayload());
     if (!ok) {
-      setTokenMetaMessage(`Error (${status}): ${data.error || "failed to create token"}`, "var(--err)");
+      const errMsg = data && data.error ? data.error : "failed to create token";
+      setTokenMetaMessage(`Error (${status}): ${errMsg}`, "var(--err)");
       return false;
     }
 
@@ -197,10 +201,15 @@ async function requestNewToken() {
 
 async function handleToggleApiKeyChange() {
   if (el.toggleApiKey.checked && currentToken() === "") {
+    el.toggleApiKey.disabled = true;
     setTokenMetaMessage("Generating a fresh API key automatically...", "var(--text-secondary)");
-    const created = await requestNewToken();
-    if (!created) {
-      syncPolicyAndCurl();
+    try {
+      const created = await requestNewToken();
+      if (!created) {
+        syncPolicyAndCurl();
+      }
+    } finally {
+      el.toggleApiKey.disabled = false;
     }
     return;
   }
@@ -256,12 +265,12 @@ function markServerTokenExpired(known) {
   syncPolicyAndCurl();
 }
 
-function recordProtectedSuccess(bucket, status, latencyMs, headers, bodyText) {
+function recordProtectedSuccess(toggleOn, token, bucket, status, latencyMs, headers, bodyText) {
   thermometer.recordSnapshot(bucket, status, latencyMs, headers);
   recordStreamEntry({
     mode: resolveStreamMode({
-      toggleOn: el.toggleApiKey.checked,
-      token: currentToken(),
+      toggleOn,
+      token,
       bucket
     }),
     status,
@@ -274,12 +283,12 @@ function recordProtectedSuccess(bucket, status, latencyMs, headers, bodyText) {
   });
 }
 
-function recordProtectedError(bucket, err) {
+function recordProtectedError(toggleOn, token, err) {
   recordStreamEntry({
     mode: resolveStreamMode({
-      toggleOn: el.toggleApiKey.checked,
-      token: currentToken(),
-      bucket
+      toggleOn,
+      token,
+      bucket: toggleOn && token !== "" ? `token:${token}` : "ip"
     }),
     status: 0,
     latencyMs: 0,
@@ -292,32 +301,35 @@ function recordProtectedError(bucket, err) {
 }
 
 async function sendProtectedRequest() {
+  const toggleOn = el.toggleApiKey.checked;
   const token = currentToken();
   const bucketKey = activeBucket();
-  const attachedToken = el.toggleApiKey.checked && token !== "" ? token : "";
+  const attachedToken = toggleOn && token !== "" ? token : "";
 
   try {
     const { status, latencyMs, headers, bodyText } = await fetchProtected(attachedToken);
     const known = state.knownTokens.get(token);
+    const rawLimit = headers.get("X-RateLimit-Limit");
+    const limitHeader = rawLimit !== null && rawLimit.trim() !== "" ? Number(rawLimit) : NaN;
     const resolved = resolveEffectiveBucket({
       bucketKey,
       knownToken: known,
       ipMaxConfigured: state.ipMaxConfigured,
-      limitHeader: Number(headers.get("X-RateLimit-Limit"))
+      limitHeader
     });
 
     if (resolved.expiredOnServer && known) {
       markServerTokenExpired(known);
     }
 
-    recordProtectedSuccess(resolved.bucket, status, latencyMs, headers, bodyText);
+    recordProtectedSuccess(toggleOn, token, resolved.bucket, status, latencyMs, headers, bodyText);
   } catch (err) {
-    recordProtectedError(bucketKey, err);
+    recordProtectedError(toggleOn, token, err);
   }
 }
 
 async function fireBurst() {
-  const count = Math.max(1, Math.min(50, Number(el.inputBurst.value) || 1));
+  const count = clampBurstCount(el.inputBurst.value);
   el.btnBurst.disabled = true;
   el.btnSingle.disabled = true;
 
@@ -378,6 +390,11 @@ function bindEvents() {
   });
   el.toggleApiKey.addEventListener("change", handleToggleApiKeyChange);
   el.inputToken.addEventListener("input", () => {
+    const token = currentToken();
+    const known = state.knownTokens.get(token);
+    if (known && !isTokenExpired(known, Date.now())) {
+      watchTokenExpiry(token, known.expiresAtMs);
+    }
     syncTokenMeta();
     syncPolicyAndCurl();
   });

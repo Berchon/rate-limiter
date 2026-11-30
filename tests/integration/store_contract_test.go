@@ -8,12 +8,17 @@ import (
 	"github.com/Berchon/rate-limiter/internal/business/entity"
 	"github.com/Berchon/rate-limiter/internal/business/service"
 	"github.com/Berchon/rate-limiter/internal/business/usecase"
+	"github.com/Berchon/rate-limiter/internal/infra/config"
+	"github.com/Berchon/rate-limiter/internal/infra/di"
+	httpInfra "github.com/Berchon/rate-limiter/internal/infra/http"
 	redisStore "github.com/Berchon/rate-limiter/internal/infra/redis"
 	"github.com/Berchon/rate-limiter/internal/infra/storage"
 	"github.com/alicebob/miniredis/v2"
 	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"net/http"
+	"net/http/httptest"
 )
 
 type storeFactory struct {
@@ -177,6 +182,11 @@ func TestUseCaseIsBlocked(t *testing.T) {
 			}, discardLogger())
 
 			now := time.Now()
+			blocked, remaining, err := uc.IsBlocked(ctx, *entity.NewLimiterKey("ip", "203.0.113.9"))
+			require.NoError(t, err)
+			assert.False(t, blocked)
+			assert.Equal(t, 0, remaining)
+
 			decision, err := uc.AllowRequest(ctx, "203.0.113.9", "", now)
 			require.NoError(t, err)
 			assert.True(t, decision.Allowed)
@@ -185,7 +195,7 @@ func TestUseCaseIsBlocked(t *testing.T) {
 			require.NoError(t, err)
 			assert.False(t, decision.Allowed)
 
-			blocked, remaining, err := uc.IsBlocked(ctx, *entity.NewLimiterKey("ip", "203.0.113.9"))
+			blocked, remaining, err = uc.IsBlocked(ctx, *entity.NewLimiterKey("ip", "203.0.113.9"))
 			require.NoError(t, err)
 			assert.True(t, blocked)
 			assert.Positive(t, remaining)
@@ -196,4 +206,22 @@ func TestUseCaseIsBlocked(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestDependenciesAndServerWiring(t *testing.T) {
+	_, err := di.BuildDependencies(nil, discardLogger())
+	require.Error(t, err)
+
+	cfg := loadConfigWithOptions(t, "", defaultEnvOptions(config.StorageTypeMemory, config.AlgorithmFixedWindow))
+	deps, err := di.BuildDependencies(cfg, discardLogger())
+	require.NoError(t, err)
+
+	srv := httpInfra.NewServer(cfg, deps, discardLogger())
+	req := httptest.NewRequest(http.MethodGet, "/health", nil)
+	rr := httptest.NewRecorder()
+	srv.Router().ServeHTTP(rr, req)
+	assert.Equal(t, http.StatusOK, rr.Code)
+
+	require.NoError(t, deps.Close())
+	require.NoError(t, deps.Close())
 }

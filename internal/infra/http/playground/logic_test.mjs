@@ -4,15 +4,18 @@ import assert from "node:assert/strict";
 import {
   MAX_TIMEOUT_MS,
   buildCurlCommand,
+  clampBurstCount,
   classifyHttpStatus,
   computeQuotaUsage,
   computeTimerHop,
   escapePosixSingleQuoted,
+  isTokenExpired,
   resolveActiveBucketKey,
   resolveEffectiveBucket,
   resolvePolicyBanner,
   resolveStreamMode,
   resolveTokenMeta,
+  sanitizeTokenInput,
   summarizeStream
 } from "./assets/js/logic.js";
 
@@ -187,4 +190,35 @@ test("classifyHttpStatus and summarizeStream count and filter entries accurately
   const only429 = summarizeStream(entries, "429");
   assert.equal(only429.visible.length, 1);
   assert.equal(only429.visible[0].status, 429);
+});
+
+test("sanitizeTokenInput, isTokenExpired, and clampBurstCount handle edge cases", () => {
+  assert.equal(sanitizeTokenInput("  tok-1\r\n "), "tok-1");
+  assert.equal(sanitizeTokenInput(null), "");
+
+  assert.equal(isTokenExpired({ expiresAtMs: NaN }, 1000), false);
+  assert.equal(isTokenExpired({ expiresAtMs: 1000 }, 1000), true);
+  assert.equal(isTokenExpired({ expiresAtMs: 2000 }, 1000), false);
+
+  assert.equal(clampBurstCount("3.7"), 3);
+  assert.equal(clampBurstCount("0"), 1);
+  assert.equal(clampBurstCount("-5"), 1);
+  assert.equal(clampBurstCount("120"), 50);
+  assert.equal(clampBurstCount("abc"), 1);
+});
+
+test("resolveEffectiveBucket and computeQuotaUsage guard missing/whitespace headers", () => {
+  const knownToken = { maxRequests: 20 };
+
+  assert.deepEqual(
+    resolveEffectiveBucket({ bucketKey: "token:abc", knownToken, ipMaxConfigured: 0, limitHeader: NaN }),
+    { bucket: "token:abc", expiredOnServer: false }
+  );
+  assert.deepEqual(
+    resolveEffectiveBucket({ bucketKey: "token:abc", knownToken, ipMaxConfigured: 5, limitHeader: 0 }),
+    { bucket: "token:abc", expiredOnServer: false }
+  );
+
+  assert.equal(computeQuotaUsage("", "0").valid, false);
+  assert.equal(computeQuotaUsage("5", "   ").valid, false);
 });
