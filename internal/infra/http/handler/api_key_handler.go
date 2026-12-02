@@ -2,9 +2,7 @@ package handler
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"io"
 	"log/slog"
 	"net/http"
 	"time"
@@ -88,27 +86,7 @@ func (h *createAPIKeyHandler) writeError(w http.ResponseWriter, r *http.Request,
 }
 
 func decodeCreateAPIKeyRequest(w http.ResponseWriter, r *http.Request) (dto.CreateAPIKeyRequest, error) {
-	if r.Body == nil {
-		return dto.CreateAPIKeyRequest{}, errors.New("request body is nil")
-	}
-
-	reader := http.MaxBytesReader(w, r.Body, maxAPIKeyRequestBodyBytes)
-	dec := json.NewDecoder(reader)
-	dec.DisallowUnknownFields()
-
-	var req dto.CreateAPIKeyRequest
-	if err := dec.Decode(&req); err != nil {
-		return dto.CreateAPIKeyRequest{}, err
-	}
-	if err := dec.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
-		var maxBytesErr *http.MaxBytesError
-		if errors.As(err, &maxBytesErr) {
-			return dto.CreateAPIKeyRequest{}, err
-		}
-		return dto.CreateAPIKeyRequest{}, errors.New("unexpected trailing data")
-	}
-
-	return req, nil
+	return decodeStrictJSON[dto.CreateAPIKeyRequest](w, r, maxAPIKeyRequestBodyBytes)
 }
 
 func validateCreateAPIKeyRequest(req dto.CreateAPIKeyRequest) error {

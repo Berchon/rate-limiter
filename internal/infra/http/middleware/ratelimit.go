@@ -22,14 +22,23 @@ type RateLimitMiddleware interface {
 
 type rateLimitMiddleware struct {
 	limiter  usecase.RateLimiterUseCase
-	failOpen bool
+	failOpen func() bool
 	logger   *slog.Logger
 }
 
-// NewRateLimitMiddleware creates a new RateLimitMiddleware with the given use case, fail-open policy, and logger.
+// NewRateLimitMiddleware creates a new RateLimitMiddleware with the given use case, fixed fail-open policy, and logger.
 func NewRateLimitMiddleware(limiter usecase.RateLimiterUseCase, failOpen bool, logger *slog.Logger) RateLimitMiddleware {
+	return NewRateLimitMiddlewareWithPolicy(limiter, func() bool { return failOpen }, logger)
+}
+
+// NewRateLimitMiddlewareWithPolicy creates a RateLimitMiddleware that calls failOpen on every evaluation failure,
+// so the fail-open policy can change while the application is running. failOpen must be safe for concurrent use.
+func NewRateLimitMiddlewareWithPolicy(limiter usecase.RateLimiterUseCase, failOpen func() bool, logger *slog.Logger) RateLimitMiddleware {
 	if logger == nil {
 		logger = slog.Default()
+	}
+	if failOpen == nil {
+		failOpen = func() bool { return false }
 	}
 
 	return &rateLimitMiddleware{
@@ -105,7 +114,7 @@ func (m *rateLimitMiddleware) handleEvaluationFailure(
 		attrs = append(attrs, "error", err)
 	}
 
-	if m.failOpen {
+	if m.failOpen() {
 		attrs = append(attrs, "reason", reason)
 		m.logger.WarnContext(r.Context(), "rate limiter unavailable, allowing request (fail-open)", attrs...)
 		next.ServeHTTP(w, r)
