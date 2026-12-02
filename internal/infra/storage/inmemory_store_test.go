@@ -175,22 +175,14 @@ func TestInMemoryStore_SaveTokenConfig_ValidationErrors(t *testing.T) {
 		wantErrContains string
 	}{
 		{name: "nil config", cfg: nil, wantErrContains: "config cannot be nil"},
-		{name: "empty token", cfg: entity.NewTokenConfig("", 10, 5, 10, 60), wantErrContains: "token cannot be empty"},
-		{name: "whitespace token", cfg: entity.NewTokenConfig("   ", 10, 5, 10, 60), wantErrContains: "token cannot be empty"},
-		{name: "prefix-only token", cfg: entity.NewTokenConfig("token:  ", 10, 5, 10, 60), wantErrContains: "token cannot be empty"},
-		{name: "zero maxRequests", cfg: entity.NewTokenConfig("abc", 10, 0, 10, 60), wantErrContains: "maxRequests must be positive"},
-		{name: "negative maxRequests", cfg: entity.NewTokenConfig("abc", 10, -1, 10, 60), wantErrContains: "maxRequests must be positive"},
-		{name: "zero timeWindowSec", cfg: entity.NewTokenConfig("abc", 0, 5, 10, 60), wantErrContains: "timeWindowSec must be positive"},
-		{name: "negative timeWindowSec", cfg: entity.NewTokenConfig("abc", -5, 5, 10, 60), wantErrContains: "timeWindowSec must be positive"},
-		{name: "negative blockedDuration", cfg: entity.NewTokenConfig("abc", 10, 5, -1, 60), wantErrContains: "blockedDuration cannot be negative"},
-		{name: "zero TTL", cfg: entity.NewTokenConfig("abc", 10, 5, 10, 0), wantErrContains: "token TTL must be positive"},
-		{name: "negative TTL", cfg: entity.NewTokenConfig("abc", 10, 5, 10, -5), wantErrContains: "token TTL must be positive"},
+		{name: "invalid policy delegates to TokenConfig.Validate", cfg: entity.NewTokenConfig("abc", 10, 0, 10, 60), wantErrContains: "maxRequests must be positive"},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			err := store.SaveTokenConfig(ctx, tc.cfg)
 			require.Error(t, err)
+			assert.ErrorContains(t, err, "saving token config")
 			assert.ErrorContains(t, err, tc.wantErrContains)
 		})
 	}
@@ -209,21 +201,15 @@ func TestInMemoryStore_AddRequest_ValidationErrors(t *testing.T) {
 		blockedDuration int
 		wantErrContains string
 	}{
-		{name: "empty prefix", key: entity.LimiterKey{Prefix: "", Value: "127.0.0.1"}, maxRequests: 1, timeWindowSec: 1, blockedDuration: 1, wantErrContains: "prefix and value must be non-empty"},
-		{name: "whitespace prefix", key: entity.LimiterKey{Prefix: "   ", Value: "127.0.0.1"}, maxRequests: 1, timeWindowSec: 1, blockedDuration: 1, wantErrContains: "prefix and value must be non-empty"},
-		{name: "empty value", key: entity.LimiterKey{Prefix: "ip", Value: ""}, maxRequests: 1, timeWindowSec: 1, blockedDuration: 1, wantErrContains: "prefix and value must be non-empty"},
-		{name: "whitespace value", key: entity.LimiterKey{Prefix: "ip", Value: "  "}, maxRequests: 1, timeWindowSec: 1, blockedDuration: 1, wantErrContains: "prefix and value must be non-empty"},
-		{name: "zero maxRequests", key: validKey, maxRequests: 0, timeWindowSec: 1, blockedDuration: 1, wantErrContains: "maxRequests must be positive"},
-		{name: "negative maxRequests", key: validKey, maxRequests: -1, timeWindowSec: 1, blockedDuration: 1, wantErrContains: "maxRequests must be positive"},
-		{name: "zero timeWindowSec", key: validKey, maxRequests: 1, timeWindowSec: 0, blockedDuration: 1, wantErrContains: "timeWindowSec must be positive"},
-		{name: "negative timeWindowSec", key: validKey, maxRequests: 1, timeWindowSec: -2, blockedDuration: 1, wantErrContains: "timeWindowSec must be positive"},
-		{name: "negative blockedDuration", key: validKey, maxRequests: 1, timeWindowSec: 1, blockedDuration: -1, wantErrContains: "blockedDuration cannot be negative"},
+		{name: "invalid key delegates to LimiterKey.Validate", key: entity.LimiterKey{Prefix: "", Value: "127.0.0.1"}, maxRequests: 1, timeWindowSec: 1, blockedDuration: 1, wantErrContains: "prefix and value must be non-empty"},
+		{name: "invalid args delegate to entity.ValidateRateLimitPolicy", key: validKey, maxRequests: 0, timeWindowSec: 1, blockedDuration: 1, wantErrContains: "maxRequests must be positive"},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := store.AddRequest(ctx, tc.key, 0, tc.maxRequests, tc.timeWindowSec, tc.blockedDuration)
 			require.Error(t, err)
+			assert.ErrorContains(t, err, "adding request")
 			assert.ErrorContains(t, err, tc.wantErrContains)
 		})
 	}
@@ -359,6 +345,7 @@ func TestInMemoryStore_ContextCancellation(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			assert.ErrorIs(t, store.SaveTokenConfig(tc.ctx, cfg), tc.wantErr)
+			assert.ErrorIs(t, store.SaveTokenConfig(tc.ctx, nil), tc.wantErr)
 
 			_, err := store.GetConfigByToken(tc.ctx, "tok")
 			assert.ErrorIs(t, err, tc.wantErr)
@@ -368,13 +355,19 @@ func TestInMemoryStore_ContextCancellation(t *testing.T) {
 
 			_, err = store.AddRequest(tc.ctx, key, 0, 5, 10, 30)
 			assert.ErrorIs(t, err, tc.wantErr)
+			_, err = store.AddRequest(tc.ctx, entity.LimiterKey{}, 0, 0, 0, -1)
+			assert.ErrorIs(t, err, tc.wantErr)
 
 			assert.ErrorIs(t, store.Block(tc.ctx, key, 10), tc.wantErr)
+			assert.ErrorIs(t, store.Block(tc.ctx, entity.LimiterKey{}, 0), tc.wantErr)
 
 			_, err = store.IsBlocked(tc.ctx, key)
 			assert.ErrorIs(t, err, tc.wantErr)
+			_, err = store.IsBlocked(tc.ctx, entity.LimiterKey{})
+			assert.ErrorIs(t, err, tc.wantErr)
 
 			assert.ErrorIs(t, store.ResetKey(tc.ctx, key), tc.wantErr)
+			assert.ErrorIs(t, store.ResetKey(tc.ctx, entity.LimiterKey{}), tc.wantErr)
 		})
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Berchon/rate-limiter/internal/business/service"
 	"github.com/joho/godotenv"
 	"github.com/spf13/viper"
 )
@@ -21,9 +22,9 @@ const (
 	StorageTypeMemory = "memory"
 
 	// AlgorithmFixedWindow selects the fixed-window counter rate-limiting algorithm.
-	AlgorithmFixedWindow = "fixed_window"
+	AlgorithmFixedWindow = string(service.AlgorithmFixedWindow)
 	// AlgorithmSlidingWindow selects the sliding-window log rate-limiting algorithm.
-	AlgorithmSlidingWindow = "sliding_window"
+	AlgorithmSlidingWindow = string(service.AlgorithmSlidingWindow)
 )
 
 // Config holds the application runtime configuration.
@@ -211,9 +212,7 @@ func (c *Config) validateStorageAndAlgorithm() error {
 		return fmt.Errorf("invalid STORAGE_TYPE %q: must be %q or %q", c.StorageType, StorageTypeRedis, StorageTypeMemory)
 	}
 
-	switch c.RateLimitAlgorithm {
-	case AlgorithmFixedWindow, AlgorithmSlidingWindow:
-	default:
+	if !service.Algorithm(c.RateLimitAlgorithm).Valid() {
 		return fmt.Errorf("invalid RATE_LIMIT_ALGORITHM %q: must be %q or %q", c.RateLimitAlgorithm, AlgorithmFixedWindow, AlgorithmSlidingWindow)
 	}
 

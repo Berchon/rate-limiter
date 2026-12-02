@@ -9,33 +9,34 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Berchon/rate-limiter/internal/business/usecase"
 	"github.com/Berchon/rate-limiter/internal/infra/config"
-	"github.com/Berchon/rate-limiter/internal/infra/di"
+	"github.com/Berchon/rate-limiter/internal/infra/http/handler"
+	"github.com/Berchon/rate-limiter/internal/infra/http/middleware"
+	"github.com/Berchon/rate-limiter/internal/infra/http/routes"
+	"github.com/Berchon/rate-limiter/internal/infra/storage"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-func newTestDeps(t *testing.T) *di.Dependencies {
-	t.Helper()
-
-	cfg := &config.Config{
-		Port:                    "0",
-		StorageType:             config.StorageTypeMemory,
-		RateByIPTimeWindow:      5,
-		RateByIPMaxRequests:     5,
-		RateByIPBlockedDuration: 10,
-		EnableTokenLimiting:     true,
-		DefaultTokenTTL:         60,
-	}
-
+func newTestHandlers() *routes.Handlers {
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	deps, err := di.BuildDependencies(cfg, logger)
-	require.NoError(t, err)
-	t.Cleanup(func() {
-		require.NoError(t, deps.Close())
-	})
+	store := storage.NewInMemoryStore()
+	uc := usecase.NewRateLimiterUseCase(store, usecase.RateLimiterConfig{
+		IPMaxRequests:       5,
+		IPTimeWindowSec:     5,
+		IPBlockedDuration:   10,
+		EnableTokenLimiting: true,
+		DefaultTokenTTL:     60,
+	}, logger)
 
-	return deps
+	return &routes.Handlers{
+		GetHealthHandler:    handler.NewGetHealthHandler(logger),
+		GetPingHandler:      handler.NewGetPingHandler(logger),
+		CreateAPIKeyHandler: handler.NewCreateAPIKeyHandler(uc, logger),
+		PlaygroundHandler:   handler.NewPlaygroundHandler(handler.PlaygroundConfig{}, logger),
+		RateLimitMiddleware: middleware.NewRateLimitMiddleware(uc, false, logger),
+	}
 }
 
 func TestDurationOrDefault(t *testing.T) {
@@ -126,7 +127,7 @@ func TestResolveServerSettings(t *testing.T) {
 }
 
 func TestNewServer_ConfiguresTimeoutsAndDefaults(t *testing.T) {
-	deps := newTestDeps(t)
+	handlers := newTestHandlers()
 
 	t.Run("applies configured timeouts and port", func(t *testing.T) {
 		cfg := &config.Config{
@@ -137,20 +138,21 @@ func TestNewServer_ConfiguresTimeoutsAndDefaults(t *testing.T) {
 			HTTPIdleTimeout:       45 * time.Second,
 		}
 
-		srv := NewServer(cfg, deps, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		srv := NewServer(cfg, handlers, slog.New(slog.NewTextHandler(io.Discard, nil)))
 		concrete, ok := srv.(*server)
 		require.True(t, ok)
 
 		assert.Equal(t, ":9090", srv.Addr())
 		assert.NotNil(t, srv.Router())
+		assert.Nil(t, handlers.Logger, "NewServer must not mutate caller handlers struct")
 		assert.Equal(t, 3*time.Second, concrete.srv.ReadHeaderTimeout)
 		assert.Equal(t, 7*time.Second, concrete.srv.ReadTimeout)
 		assert.Equal(t, 12*time.Second, concrete.srv.WriteTimeout)
 		assert.Equal(t, 45*time.Second, concrete.srv.IdleTimeout)
 	})
 
-	t.Run("falls back to safe defaults when config and logger are nil", func(t *testing.T) {
-		srv := NewServer(nil, deps, nil)
+	t.Run("falls back to safe defaults when config, handlers, and logger are nil", func(t *testing.T) {
+		srv := NewServer(nil, nil, nil)
 		concrete, ok := srv.(*server)
 		require.True(t, ok)
 
@@ -163,7 +165,7 @@ func TestNewServer_ConfiguresTimeoutsAndDefaults(t *testing.T) {
 }
 
 func TestServer_StartAndStopLifecycle(t *testing.T) {
-	deps := newTestDeps(t)
+	handlers := newTestHandlers()
 	cfg := &config.Config{
 		Port:                  "0",
 		HTTPReadHeaderTimeout: 2 * time.Second,
@@ -172,7 +174,7 @@ func TestServer_StartAndStopLifecycle(t *testing.T) {
 		HTTPIdleTimeout:       10 * time.Second,
 	}
 
-	srv := NewServer(cfg, deps, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	srv := NewServer(cfg, handlers, slog.New(slog.NewTextHandler(io.Discard, nil)))
 
 	errCh := make(chan error, 1)
 	go func() {
@@ -199,12 +201,12 @@ func TestServer_StartAndStopLifecycle(t *testing.T) {
 }
 
 func TestServer_Start_InvalidAddress(t *testing.T) {
-	deps := newTestDeps(t)
+	handlers := newTestHandlers()
 	cfg := &config.Config{
 		Port: "99999",
 	}
 
-	srv := NewServer(cfg, deps, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	srv := NewServer(cfg, handlers, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	err := srv.Start()
 
 	require.Error(t, err)
@@ -219,8 +221,8 @@ func TestServer_Start_PortAlreadyInUse(t *testing.T) {
 	_, port, err := net.SplitHostPort(occupied.Addr().String())
 	require.NoError(t, err)
 
-	deps := newTestDeps(t)
-	srv := NewServer(&config.Config{Port: port}, deps, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	handlers := newTestHandlers()
+	srv := NewServer(&config.Config{Port: port}, handlers, slog.New(slog.NewTextHandler(io.Discard, nil)))
 
 	err = srv.Start()
 	require.Error(t, err)
@@ -229,16 +231,16 @@ func TestServer_Start_PortAlreadyInUse(t *testing.T) {
 
 func TestServer_Stop_EdgeCases(t *testing.T) {
 	t.Run("Stop before Start and repeated Stop calls succeed cleanly", func(t *testing.T) {
-		deps := newTestDeps(t)
-		srv := NewServer(&config.Config{Port: "0"}, deps, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		handlers := newTestHandlers()
+		srv := NewServer(&config.Config{Port: "0"}, handlers, slog.New(slog.NewTextHandler(io.Discard, nil)))
 
 		require.NoError(t, srv.Stop(context.Background()))
 		require.NoError(t, srv.Stop(context.Background()))
 	})
 
 	t.Run("Stop returns wrapped DeadlineExceeded and forces Start to exit when in-flight request stalls", func(t *testing.T) {
-		deps := newTestDeps(t)
-		srv := NewServer(&config.Config{Port: "0"}, deps, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		handlers := newTestHandlers()
+		srv := NewServer(&config.Config{Port: "0"}, handlers, slog.New(slog.NewTextHandler(io.Discard, nil)))
 
 		inHandler := make(chan struct{})
 		releaseHandler := make(chan struct{})

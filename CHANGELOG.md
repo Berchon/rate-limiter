@@ -13,6 +13,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Guided 4-step Runtime Configuration editor in the embedded Playground UI (`runtime-config.js`, `runtime-config.css`) with live diff review, step validation, and reset support, plus accessible `?` help tooltips (`tooltips.js`) across all configuration parameters and UI controls (`OPT-12`).
 - Unit, integration, and Node.js (`runtime_config_test.mjs`, `tooltips_test.mjs`, `api_test.mjs`) test coverage for runtime configuration updates, concurrent switching, validation edge cases, and playground tooltips (`OPT-12`).
 
+### Changed
+- Decoupled `internal/infra/http/routes` and `internal/infra/http/server.go` from `internal/infra/di` by introducing `routes.Handlers` (projected via `Dependencies.HTTPHandlers()`) and injecting `*slog.Logger` into `handleProtected` (`AUD-01`).
+- Applied consumer-side interface segregation in HTTP boundaries (`middleware.RequestLimiter` and `handler.TokenCreator`) and relocated HTTP API-key payload DTOs (`CreateAPIKeyRequest`, `CreateAPIKeyResponse`) from `internal/business/dto` to `internal/infra/http/handler` (`AUD-01`).
+- Centralized domain validation invariants and algorithm parsing (`entity.LimiterKey.Validate`, `entity.ValidateRateLimitPolicy`, `entity.ValidateTokenPolicy`, `entity.TokenConfig.Validate`, `service.ParseAlgorithm`), removed artificial `TokenConfig` construction for IP policies in `usecase`, and aligned upfront `ctx.Err()` parity between `RedisStore` and `InMemoryStore` (`AUD-01`).
+
 ## [1.0.0] - 2026-11-30
 
 ### Added

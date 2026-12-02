@@ -15,6 +15,7 @@ import (
 	"github.com/Berchon/rate-limiter/internal/infra/config"
 	"github.com/Berchon/rate-limiter/internal/infra/http/handler"
 	"github.com/Berchon/rate-limiter/internal/infra/http/middleware"
+	"github.com/Berchon/rate-limiter/internal/infra/http/routes"
 	redisStore "github.com/Berchon/rate-limiter/internal/infra/redis"
 	"github.com/Berchon/rate-limiter/internal/infra/storage"
 	redis "github.com/redis/go-redis/v9"
@@ -30,6 +31,7 @@ type Dependencies struct {
 	PlaygroundHandler   handler.PlaygroundHandler
 	RateLimitMiddleware middleware.RateLimitMiddleware
 
+	logger    *slog.Logger
 	closer    io.Closer
 	closeOnce sync.Once
 	closeErr  error
@@ -44,7 +46,7 @@ func BuildDependencies(cfg *config.Config, logger *slog.Logger) (*Dependencies, 
 		return nil, errors.New("config cannot be nil")
 	}
 
-	alg, err := resolveAlgorithm(cfg.RateLimitAlgorithm)
+	alg, err := service.ParseAlgorithm(cfg.RateLimitAlgorithm)
 	if err != nil {
 		return nil, err
 	}
@@ -65,6 +67,22 @@ func BuildDependencies(cfg *config.Config, logger *slog.Logger) (*Dependencies, 
 	rateLimiterUC := usecase.NewRateLimiterUseCaseWithSource(store, runtime, logger)
 
 	return wireHTTPDependencies(runtime, rateLimiterUC, cfg, closer, logger), nil
+}
+
+// HTTPHandlers returns the route handler bundle for registering HTTP routes without coupling HTTP packages to di.
+func (d *Dependencies) HTTPHandlers() *routes.Handlers {
+	if d == nil {
+		return nil
+	}
+
+	return &routes.Handlers{
+		GetHealthHandler:    d.GetHealthHandler,
+		GetPingHandler:      d.GetPingHandler,
+		CreateAPIKeyHandler: d.CreateAPIKeyHandler,
+		PlaygroundHandler:   d.PlaygroundHandler,
+		RateLimitMiddleware: d.RateLimitMiddleware,
+		Logger:              d.logger,
+	}
 }
 
 // Close releases external resources owned by the dependency container, such as the Redis client.
@@ -128,6 +146,7 @@ func wireHTTPDependencies(runtime *usecase.RuntimeConfig, rateLimiterUC usecase.
 			DefaultTokenTTL:         snapshot.DefaultTokenTTL,
 		}, logger, handler.WithRuntimeSettings(runtime)),
 		RateLimitMiddleware: middleware.NewRateLimitMiddlewareWithPolicy(rateLimiterUC, runtime.FailOpen, logger),
+		logger:              logger,
 		closer:              closer,
 	}
 }
@@ -140,17 +159,6 @@ func buildStore(ctx context.Context, cfg *config.Config, alg service.Algorithm, 
 		return buildRedisStore(ctx, cfg.RedisURL, alg, logger)
 	default:
 		return nil, nil, fmt.Errorf("unsupported storage type %q", cfg.StorageType)
-	}
-}
-
-func resolveAlgorithm(raw string) (service.Algorithm, error) {
-	switch raw {
-	case "", config.AlgorithmFixedWindow:
-		return service.AlgorithmFixedWindow, nil
-	case config.AlgorithmSlidingWindow:
-		return service.AlgorithmSlidingWindow, nil
-	default:
-		return "", fmt.Errorf("unsupported rate-limit algorithm %q", raw)
 	}
 }
 

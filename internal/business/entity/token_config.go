@@ -1,6 +1,8 @@
 package entity
 
 import (
+	"errors"
+	"fmt"
 	"strings"
 	"time"
 )
@@ -18,6 +20,31 @@ func NormalizeTokenID(token string) string {
 		}
 		token = stripped
 	}
+}
+
+// ValidateRateLimitPolicy verifies the numeric rate-limit invariants for a window and optional block duration.
+func ValidateRateLimitPolicy(maxRequests, timeWindowSec, blockedDurationSec int) error {
+	if maxRequests <= 0 {
+		return fmt.Errorf("maxRequests must be positive, got %d", maxRequests)
+	}
+	if timeWindowSec <= 0 {
+		return fmt.Errorf("timeWindowSec must be positive, got %d", timeWindowSec)
+	}
+	if blockedDurationSec < 0 {
+		return fmt.Errorf("blockedDuration cannot be negative, got %d", blockedDurationSec)
+	}
+	return nil
+}
+
+// ValidateTokenPolicy verifies the numeric rate-limit invariants and TTL for a token policy.
+func ValidateTokenPolicy(timeWindowSec, maxRequests, blockedDurationSec, tokenTTLSec int) error {
+	if err := ValidateRateLimitPolicy(maxRequests, timeWindowSec, blockedDurationSec); err != nil {
+		return err
+	}
+	if tokenTTLSec <= 0 {
+		return fmt.Errorf("token TTL must be positive, got %d", tokenTTLSec)
+	}
+	return nil
 }
 
 // TokenConfig represents the rate-limit configuration for an API token.
@@ -43,6 +70,17 @@ func NewTokenConfig(token string, timeWindow, maxRequests, blockedDuration, toke
 		CreatedAt:              now,
 		ExpiresAt:              now.Add(time.Duration(tokenTTL) * time.Second),
 	}
+}
+
+// Validate verifies that t is non-nil, carries a non-empty canonical token ID, and satisfies all token policy invariants.
+func (t *TokenConfig) Validate() error {
+	if t == nil {
+		return errors.New("config cannot be nil")
+	}
+	if NormalizeTokenID(t.Token) == "" {
+		return errors.New("token cannot be empty")
+	}
+	return ValidateTokenPolicy(t.TimeWindowSeconds, t.MaxRequests, t.BlockedDurationSeconds, t.TokenTTLSeconds)
 }
 
 // BlockedDuration returns the block duration as a time.Duration.

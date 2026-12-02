@@ -3,10 +3,8 @@ package storage
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"math"
-	"strings"
 	"sync"
 	"time"
 
@@ -75,11 +73,11 @@ func (s *InMemoryStore) SaveTokenConfig(ctx context.Context, cfg *entity.TokenCo
 		return fmt.Errorf("saving token config: %w", err)
 	}
 
-	rawToken, err := validateTokenConfig(cfg)
-	if err != nil {
+	if err := cfg.Validate(); err != nil {
 		return fmt.Errorf("saving token config: %w", err)
 	}
 
+	rawToken := entity.NormalizeTokenID(cfg.Token)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -98,7 +96,7 @@ func (s *InMemoryStore) GetConfigByToken(ctx context.Context, token string) (*en
 		return nil, fmt.Errorf("getting token config: %w", err)
 	}
 
-	rawToken := normalizeTokenID(token)
+	rawToken := entity.NormalizeTokenID(token)
 	if rawToken == "" {
 		return nil, nil
 	}
@@ -120,7 +118,7 @@ func (s *InMemoryStore) AddRequest(
 	if err := validateContextAndKey(ctx, key); err != nil {
 		return service.AddRequestResult{}, fmt.Errorf("adding request: %w", err)
 	}
-	if err := validateAddRequestArgs(maxRequests, timeWindowSec, blockedDuration); err != nil {
+	if err := entity.ValidateRateLimitPolicy(maxRequests, timeWindowSec, blockedDuration); err != nil {
 		return service.AddRequestResult{}, fmt.Errorf("adding request: %w", err)
 	}
 
@@ -286,55 +284,7 @@ func validateContextAndKey(ctx context.Context, key entity.LimiterKey) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	return validateLimiterKey(key)
-}
-
-func validateLimiterKey(key entity.LimiterKey) error {
-	if strings.TrimSpace(key.Prefix) == "" || strings.TrimSpace(key.Value) == "" {
-		return errors.New("limiter key prefix and value must be non-empty")
-	}
-	return nil
-}
-
-func validateTokenConfig(cfg *entity.TokenConfig) (string, error) {
-	if cfg == nil {
-		return "", errors.New("config cannot be nil")
-	}
-
-	rawToken := normalizeTokenID(cfg.Token)
-	if rawToken == "" {
-		return "", errors.New("token cannot be empty")
-	}
-	if cfg.MaxRequests <= 0 {
-		return "", fmt.Errorf("maxRequests must be positive, got %d", cfg.MaxRequests)
-	}
-	if cfg.TimeWindowSeconds <= 0 {
-		return "", fmt.Errorf("timeWindowSec must be positive, got %d", cfg.TimeWindowSeconds)
-	}
-	if cfg.BlockedDurationSeconds < 0 {
-		return "", fmt.Errorf("blockedDuration cannot be negative, got %d", cfg.BlockedDurationSeconds)
-	}
-	if cfg.TokenTTLSeconds <= 0 {
-		return "", fmt.Errorf("token TTL must be positive, got %d", cfg.TokenTTLSeconds)
-	}
-	return rawToken, nil
-}
-
-func validateAddRequestArgs(maxRequests, timeWindowSec, blockedDuration int) error {
-	if maxRequests <= 0 {
-		return fmt.Errorf("maxRequests must be positive, got %d", maxRequests)
-	}
-	if timeWindowSec <= 0 {
-		return fmt.Errorf("timeWindowSec must be positive, got %d", timeWindowSec)
-	}
-	if blockedDuration < 0 {
-		return fmt.Errorf("blockedDuration cannot be negative, got %d", blockedDuration)
-	}
-	return nil
-}
-
-func normalizeTokenID(token string) string {
-	return entity.NormalizeTokenID(token)
+	return key.Validate()
 }
 
 func tokenConfigKey(rawToken string) string {

@@ -210,39 +210,6 @@ func TestCreateToken(t *testing.T) {
 	})
 }
 
-func TestValidateTokenPolicy(t *testing.T) {
-	tests := []struct {
-		name            string
-		timeWindow      int
-		maxRequests     int
-		blockedDuration int
-		tokenTTL        int
-		wantErrContains string
-	}{
-		{name: "valid minimum policy with zero block", timeWindow: 1, maxRequests: 1, blockedDuration: 0, tokenTTL: 1},
-		{name: "valid policy with positive block", timeWindow: 60, maxRequests: 100, blockedDuration: 300, tokenTTL: 3600},
-		{name: "zero time window", timeWindow: 0, maxRequests: 5, blockedDuration: 10, tokenTTL: 60, wantErrContains: "time window must be positive"},
-		{name: "negative time window", timeWindow: -1, maxRequests: 5, blockedDuration: 10, tokenTTL: 60, wantErrContains: "time window must be positive"},
-		{name: "zero max requests", timeWindow: 10, maxRequests: 0, blockedDuration: 10, tokenTTL: 60, wantErrContains: "max requests must be positive"},
-		{name: "negative max requests", timeWindow: 10, maxRequests: -2, blockedDuration: 10, tokenTTL: 60, wantErrContains: "max requests must be positive"},
-		{name: "negative blocked duration", timeWindow: 10, maxRequests: 5, blockedDuration: -1, tokenTTL: 60, wantErrContains: "blocked duration cannot be negative"},
-		{name: "zero token TTL", timeWindow: 10, maxRequests: 5, blockedDuration: 10, tokenTTL: 0, wantErrContains: "token TTL must be positive"},
-		{name: "negative token TTL", timeWindow: 10, maxRequests: 5, blockedDuration: 10, tokenTTL: -10, wantErrContains: "token TTL must be positive"},
-	}
-
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			err := validateTokenPolicy(tc.timeWindow, tc.maxRequests, tc.blockedDuration, tc.tokenTTL)
-			if tc.wantErrContains != "" {
-				require.Error(t, err)
-				assert.ErrorContains(t, err, tc.wantErrContains)
-				return
-			}
-			require.NoError(t, err)
-		})
-	}
-}
-
 func TestAllowRequest(t *testing.T) {
 	now := time.Date(2026, 11, 26, 12, 0, 0, 789*int(time.Millisecond), time.UTC)
 	storeErr := errors.New("storage failure")
@@ -1051,7 +1018,9 @@ func TestRateLimiterUseCase_resolvePolicy(t *testing.T) {
 		policy, err := uc.resolvePolicy(context.Background(), "10.0.0.1", " token:valid-tok ")
 		require.NoError(t, err)
 		assert.Equal(t, *entity.NewLimiterKey(keyPrefixToken, "valid-tok"), policy.key)
-		assert.Equal(t, tokenCfg, policy.cfg)
+		assert.Equal(t, tokenCfg.MaxRequests, policy.maxRequests)
+		assert.Equal(t, tokenCfg.TimeWindowSeconds, policy.timeWindowSec)
+		assert.Equal(t, tokenCfg.BlockedDurationSeconds, policy.blockedDurationSec)
 	})
 
 	t.Run("falls back to trimmed IP policy when token is missing and does not log token", func(t *testing.T) {
@@ -1070,7 +1039,7 @@ func TestRateLimiterUseCase_resolvePolicy(t *testing.T) {
 		policy, err := uc.resolvePolicy(context.Background(), "  10.0.0.2  ", "missing-secret-tok")
 		require.NoError(t, err)
 		assert.Equal(t, *entity.NewLimiterKey(keyPrefixIP, "10.0.0.2"), policy.key)
-		assert.Equal(t, 10, policy.cfg.MaxRequests)
+		assert.Equal(t, 10, policy.maxRequests)
 		assert.Contains(t, logBuf.String(), "falling back to ip policy")
 		assert.NotContains(t, logBuf.String(), "missing-secret-tok")
 	})
@@ -1115,12 +1084,9 @@ func TestRateLimiterUseCase_checkBlocked(t *testing.T) {
 	storeErr := errors.New("redis timeout")
 	secretToken := "blocked-secret-token"
 	policy := resolvedPolicy{
-		key: *entity.NewLimiterKey(keyPrefixToken, secretToken),
-		cfg: &entity.TokenConfig{
-			Token:                  secretToken,
-			MaxRequests:            25,
-			BlockedDurationSeconds: 60,
-		},
+		key:                *entity.NewLimiterKey(keyPrefixToken, secretToken),
+		maxRequests:        25,
+		blockedDurationSec: 60,
 	}
 
 	t.Run("returns nil when key is not blocked", func(t *testing.T) {
@@ -1204,11 +1170,8 @@ func TestRateLimiterUseCase_buildAllowedDecision(t *testing.T) {
 	secretToken := "secret-allowed-token-999"
 	uc := &rateLimiterUseCase{logger: logger}
 	policy := resolvedPolicy{
-		key: *entity.NewLimiterKey(keyPrefixToken, secretToken),
-		cfg: &entity.TokenConfig{
-			Token:       secretToken,
-			MaxRequests: 25,
-		},
+		key:         *entity.NewLimiterKey(keyPrefixToken, secretToken),
+		maxRequests: 25,
 	}
 
 	decision := uc.buildAllowedDecision(policy, service.AddRequestResult{
@@ -1233,12 +1196,9 @@ func TestRateLimiterUseCase_buildAllowedDecision(t *testing.T) {
 func TestRateLimiterUseCase_buildRejectedDecision(t *testing.T) {
 	secretToken := "secret-rejected-token-999"
 	policy := resolvedPolicy{
-		key: *entity.NewLimiterKey(keyPrefixToken, secretToken),
-		cfg: &entity.TokenConfig{
-			Token:                  secretToken,
-			MaxRequests:            15,
-			BlockedDurationSeconds: 90,
-		},
+		key:                *entity.NewLimiterKey(keyPrefixToken, secretToken),
+		maxRequests:        15,
+		blockedDurationSec: 90,
 	}
 
 	t.Run("builds rejected decision and logs without leaking raw token", func(t *testing.T) {
@@ -1373,8 +1333,8 @@ func TestRateLimiterUseCase_ensureBlocked(t *testing.T) {
 			}
 			uc := &rateLimiterUseCase{store: store, logger: discardLogger()}
 			policy := resolvedPolicy{
-				key: key,
-				cfg: &entity.TokenConfig{BlockedDurationSeconds: tc.blockedDuration},
+				key:                key,
+				blockedDurationSec: tc.blockedDuration,
 			}
 
 			retryAfter, resetSec, err := uc.ensureBlocked(context.Background(), policy, tc.result)

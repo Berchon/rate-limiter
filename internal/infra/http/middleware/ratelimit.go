@@ -2,6 +2,7 @@
 package middleware
 
 import (
+	"context"
 	"log/slog"
 	"net"
 	stdhttp "net/http"
@@ -10,10 +11,14 @@ import (
 	"time"
 
 	"github.com/Berchon/rate-limiter/internal/business/entity"
-	"github.com/Berchon/rate-limiter/internal/business/usecase"
 )
 
 const apiKeyHeader = "API_KEY"
+
+// RequestLimiter evaluates whether an incoming request is allowed under the active rate-limiting policy.
+type RequestLimiter interface {
+	AllowRequest(ctx context.Context, ip, token string, now time.Time) (*entity.RateLimitDecision, error)
+}
 
 // RateLimitMiddleware defines the contract for the HTTP rate-limiting middleware.
 type RateLimitMiddleware interface {
@@ -21,19 +26,19 @@ type RateLimitMiddleware interface {
 }
 
 type rateLimitMiddleware struct {
-	limiter  usecase.RateLimiterUseCase
+	limiter  RequestLimiter
 	failOpen func() bool
 	logger   *slog.Logger
 }
 
-// NewRateLimitMiddleware creates a new RateLimitMiddleware with the given use case, fixed fail-open policy, and logger.
-func NewRateLimitMiddleware(limiter usecase.RateLimiterUseCase, failOpen bool, logger *slog.Logger) RateLimitMiddleware {
+// NewRateLimitMiddleware creates a new RateLimitMiddleware with the given limiter, fixed fail-open policy, and logger.
+func NewRateLimitMiddleware(limiter RequestLimiter, failOpen bool, logger *slog.Logger) RateLimitMiddleware {
 	return NewRateLimitMiddlewareWithPolicy(limiter, func() bool { return failOpen }, logger)
 }
 
 // NewRateLimitMiddlewareWithPolicy creates a RateLimitMiddleware that calls failOpen on every evaluation failure,
 // so the fail-open policy can change while the application is running. failOpen must be safe for concurrent use.
-func NewRateLimitMiddlewareWithPolicy(limiter usecase.RateLimiterUseCase, failOpen func() bool, logger *slog.Logger) RateLimitMiddleware {
+func NewRateLimitMiddlewareWithPolicy(limiter RequestLimiter, failOpen func() bool, logger *slog.Logger) RateLimitMiddleware {
 	if logger == nil {
 		logger = slog.Default()
 	}

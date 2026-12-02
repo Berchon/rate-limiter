@@ -165,21 +165,15 @@ func TestStore_AddRequest_SharedValidationAndMalformedReply(t *testing.T) {
 			blockedDuration int
 			wantErrContains string
 		}{
-			{name: "empty prefix", key: entity.LimiterKey{Prefix: "", Value: "127.0.0.1"}, maxRequests: 5, timeWindowSec: 10, blockedDuration: 5, wantErrContains: "prefix and value must be non-empty"},
-			{name: "whitespace prefix", key: entity.LimiterKey{Prefix: "   ", Value: "127.0.0.1"}, maxRequests: 5, timeWindowSec: 10, blockedDuration: 5, wantErrContains: "prefix and value must be non-empty"},
-			{name: "empty value", key: entity.LimiterKey{Prefix: "ip", Value: ""}, maxRequests: 5, timeWindowSec: 10, blockedDuration: 5, wantErrContains: "prefix and value must be non-empty"},
-			{name: "whitespace value", key: entity.LimiterKey{Prefix: "ip", Value: "   "}, maxRequests: 5, timeWindowSec: 10, blockedDuration: 5, wantErrContains: "prefix and value must be non-empty"},
-			{name: "zero maxRequests", key: validKey, maxRequests: 0, timeWindowSec: 10, blockedDuration: 5, wantErrContains: "maxRequests must be positive"},
-			{name: "negative maxRequests", key: validKey, maxRequests: -1, timeWindowSec: 10, blockedDuration: 5, wantErrContains: "maxRequests must be positive"},
-			{name: "zero timeWindowSec", key: validKey, maxRequests: 5, timeWindowSec: 0, blockedDuration: 5, wantErrContains: "timeWindowSec must be positive"},
-			{name: "negative timeWindowSec", key: validKey, maxRequests: 5, timeWindowSec: -5, blockedDuration: 5, wantErrContains: "timeWindowSec must be positive"},
-			{name: "negative blockedDuration", key: validKey, maxRequests: 5, timeWindowSec: 10, blockedDuration: -1, wantErrContains: "blockedDuration cannot be negative"},
+			{name: "invalid key delegates to LimiterKey.Validate", key: entity.LimiterKey{Prefix: "", Value: "127.0.0.1"}, maxRequests: 5, timeWindowSec: 10, blockedDuration: 5, wantErrContains: "prefix and value must be non-empty"},
+			{name: "invalid args delegate to entity.ValidateRateLimitPolicy", key: validKey, maxRequests: 0, timeWindowSec: 10, blockedDuration: 5, wantErrContains: "maxRequests must be positive"},
 		}
 
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
 				_, err := store.AddRequest(ctx, tc.key, 0, tc.maxRequests, tc.timeWindowSec, tc.blockedDuration)
 				require.Error(t, err)
+				assert.ErrorContains(t, err, "adding request")
 				assert.ErrorContains(t, err, tc.wantErrContains)
 			})
 		}
@@ -286,7 +280,7 @@ func TestStore_SaveAndGetTokenConfig(t *testing.T) {
 		assert.Nil(t, got)
 	})
 
-	t.Run("returns validation errors on invalid token config", func(t *testing.T) {
+	t.Run("wraps validation errors from TokenConfig.Validate", func(t *testing.T) {
 		_, _, store := newTestStore(t)
 		ctx := context.Background()
 
@@ -296,23 +290,14 @@ func TestStore_SaveAndGetTokenConfig(t *testing.T) {
 			wantErrContains string
 		}{
 			{name: "nil config", cfg: nil, wantErrContains: "config cannot be nil"},
-			{name: "empty token", cfg: entity.NewTokenConfig("", 10, 5, 10, 60), wantErrContains: "token cannot be empty"},
-			{name: "whitespace token", cfg: entity.NewTokenConfig("   ", 10, 5, 10, 60), wantErrContains: "token cannot be empty"},
-			{name: "prefix only token", cfg: entity.NewTokenConfig("token:", 10, 5, 10, 60), wantErrContains: "token cannot be empty"},
-			{name: "prefix with whitespace token", cfg: entity.NewTokenConfig("  token:  ", 10, 5, 10, 60), wantErrContains: "token cannot be empty"},
-			{name: "zero maxRequests", cfg: entity.NewTokenConfig("tok1", 10, 0, 10, 60), wantErrContains: "maxRequests must be positive"},
-			{name: "negative maxRequests", cfg: entity.NewTokenConfig("tok1", 10, -1, 10, 60), wantErrContains: "maxRequests must be positive"},
-			{name: "zero timeWindowSec", cfg: entity.NewTokenConfig("tok1", 0, 5, 10, 60), wantErrContains: "timeWindowSec must be positive"},
-			{name: "negative timeWindowSec", cfg: entity.NewTokenConfig("tok1", -2, 5, 10, 60), wantErrContains: "timeWindowSec must be positive"},
-			{name: "negative blockedDuration", cfg: entity.NewTokenConfig("tok1", 10, 5, -1, 60), wantErrContains: "blockedDuration cannot be negative"},
-			{name: "zero ttl", cfg: entity.NewTokenConfig("tok1", 10, 5, 10, 0), wantErrContains: "token TTL must be positive"},
-			{name: "negative ttl", cfg: entity.NewTokenConfig("tok1", 10, 5, 10, -5), wantErrContains: "token TTL must be positive"},
+			{name: "invalid policy field", cfg: entity.NewTokenConfig("tok1", 10, 0, 10, 60), wantErrContains: "maxRequests must be positive"},
 		}
 
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
 				err := store.SaveTokenConfig(ctx, tc.cfg)
 				require.Error(t, err)
+				assert.ErrorContains(t, err, "saving token config")
 				assert.ErrorContains(t, err, tc.wantErrContains)
 			})
 		}
@@ -335,29 +320,9 @@ func TestStore_SaveAndGetTokenConfig(t *testing.T) {
 		assert.Contains(t, err.Error(), "WRONGTYPE")
 	})
 
-	t.Run("propagates context cancellation, deadline exceeded, and redis errors", func(t *testing.T) {
+	t.Run("propagates redis errors", func(t *testing.T) {
 		mr, _, store := newTestStore(t)
-
-		canceledCtx, cancel := context.WithCancel(context.Background())
-		cancel()
-
-		expiredCtx, expireCancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
-		defer expireCancel()
-
 		cfg := entity.NewTokenConfig("tok-ctx", 10, 5, 10, 60)
-		for _, tc := range []struct {
-			ctx     context.Context
-			wantErr error
-		}{
-			{ctx: canceledCtx, wantErr: context.Canceled},
-			{ctx: expiredCtx, wantErr: context.DeadlineExceeded},
-		} {
-			require.ErrorIs(t, store.SaveTokenConfig(tc.ctx, cfg), tc.wantErr)
-			_, err := store.GetConfigByToken(tc.ctx, "tok-ctx")
-			require.ErrorIs(t, err, tc.wantErr)
-			_, err = store.GetConfigByToken(tc.ctx, "")
-			require.ErrorIs(t, err, tc.wantErr)
-		}
 
 		mr.Close()
 		err := store.SaveTokenConfig(context.Background(), cfg)
@@ -449,38 +414,16 @@ func TestStore_BlockAndIsBlocked(t *testing.T) {
 		validKey := *entity.NewLimiterKey("ip", "10.10.0.6")
 
 		require.ErrorContains(t, store.Block(ctx, entity.LimiterKey{}, 5), "prefix and value must be non-empty")
-		require.ErrorContains(t, store.Block(ctx, entity.LimiterKey{Prefix: "   ", Value: "x"}, 5), "prefix and value must be non-empty")
-		require.ErrorContains(t, store.Block(ctx, entity.LimiterKey{Prefix: "ip", Value: "   "}, 5), "prefix and value must be non-empty")
 		require.ErrorContains(t, store.Block(ctx, validKey, 0), "duration must be positive")
 		require.ErrorContains(t, store.Block(ctx, validKey, -3), "duration must be positive")
 
 		_, err := store.IsBlocked(ctx, entity.LimiterKey{})
 		require.ErrorContains(t, err, "prefix and value must be non-empty")
-		_, err = store.IsBlocked(ctx, entity.LimiterKey{Prefix: "ip", Value: "   "})
-		require.ErrorContains(t, err, "prefix and value must be non-empty")
 	})
 
-	t.Run("propagates context cancellation, deadline exceeded, and redis errors", func(t *testing.T) {
+	t.Run("propagates redis errors", func(t *testing.T) {
 		mr, _, store := newTestStore(t)
 		key := *entity.NewLimiterKey("ip", "10.10.0.7")
-
-		canceledCtx, cancel := context.WithCancel(context.Background())
-		cancel()
-
-		expiredCtx, expireCancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
-		defer expireCancel()
-
-		for _, tc := range []struct {
-			ctx     context.Context
-			wantErr error
-		}{
-			{ctx: canceledCtx, wantErr: context.Canceled},
-			{ctx: expiredCtx, wantErr: context.DeadlineExceeded},
-		} {
-			require.ErrorIs(t, store.Block(tc.ctx, key, 5), tc.wantErr)
-			_, err := store.IsBlocked(tc.ctx, key)
-			require.ErrorIs(t, err, tc.wantErr)
-		}
 
 		mr.Close()
 		require.Error(t, store.Block(context.Background(), key, 5))
@@ -520,24 +463,65 @@ func TestStore_ResetKey(t *testing.T) {
 		require.NoError(t, store.ResetKey(context.Background(), key))
 	})
 
-	t.Run("returns validation, context cancellation, deadline exceeded, and redis errors", func(t *testing.T) {
+	t.Run("returns validation and redis errors", func(t *testing.T) {
 		mr, _, store := newTestStore(t)
 		key := *entity.NewLimiterKey("ip", "10.10.0.8")
 
 		require.ErrorContains(t, store.ResetKey(context.Background(), entity.LimiterKey{}), "prefix and value must be non-empty")
-		require.ErrorContains(t, store.ResetKey(context.Background(), entity.LimiterKey{Prefix: "ip", Value: "   "}), "prefix and value must be non-empty")
-
-		canceledCtx, cancel := context.WithCancel(context.Background())
-		cancel()
-		require.ErrorIs(t, store.ResetKey(canceledCtx, key), context.Canceled)
-
-		expiredCtx, expireCancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
-		defer expireCancel()
-		require.ErrorIs(t, store.ResetKey(expiredCtx, key), context.DeadlineExceeded)
 
 		mr.Close()
 		require.Error(t, store.ResetKey(context.Background(), key))
 	})
+}
+
+func TestStore_ContextCancellation(t *testing.T) {
+	_, _, store := newTestStore(t)
+	key := *entity.NewLimiterKey("ip", "10.10.0.7")
+	cfg := entity.NewTokenConfig("tok-ctx", 10, 5, 10, 60)
+
+	canceledCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	expiredCtx, expireCancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer expireCancel()
+
+	cases := []struct {
+		name    string
+		ctx     context.Context
+		wantErr error
+	}{
+		{name: "context canceled", ctx: canceledCtx, wantErr: context.Canceled},
+		{name: "context deadline exceeded", ctx: expiredCtx, wantErr: context.DeadlineExceeded},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			require.ErrorIs(t, store.SaveTokenConfig(tc.ctx, cfg), tc.wantErr)
+			require.ErrorIs(t, store.SaveTokenConfig(tc.ctx, nil), tc.wantErr)
+
+			_, err := store.GetConfigByToken(tc.ctx, "tok-ctx")
+			require.ErrorIs(t, err, tc.wantErr)
+
+			_, err = store.GetConfigByToken(tc.ctx, "")
+			require.ErrorIs(t, err, tc.wantErr)
+
+			_, err = store.AddRequest(tc.ctx, key, 0, 5, 10, 30)
+			require.ErrorIs(t, err, tc.wantErr)
+			_, err = store.AddRequest(tc.ctx, entity.LimiterKey{}, 0, 0, 0, -1)
+			require.ErrorIs(t, err, tc.wantErr)
+
+			require.ErrorIs(t, store.Block(tc.ctx, key, 5), tc.wantErr)
+			require.ErrorIs(t, store.Block(tc.ctx, entity.LimiterKey{}, 0), tc.wantErr)
+
+			_, err = store.IsBlocked(tc.ctx, key)
+			require.ErrorIs(t, err, tc.wantErr)
+			_, err = store.IsBlocked(tc.ctx, entity.LimiterKey{})
+			require.ErrorIs(t, err, tc.wantErr)
+
+			require.ErrorIs(t, store.ResetKey(tc.ctx, key), tc.wantErr)
+			require.ErrorIs(t, store.ResetKey(tc.ctx, entity.LimiterKey{}), tc.wantErr)
+		})
+	}
 }
 
 func TestStore_MixedConcurrentOperations(t *testing.T) {

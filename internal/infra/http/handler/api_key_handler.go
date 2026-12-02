@@ -7,12 +7,33 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/Berchon/rate-limiter/internal/business/dto"
 	"github.com/Berchon/rate-limiter/internal/business/entity"
-	"github.com/Berchon/rate-limiter/internal/business/usecase"
 )
 
 const maxAPIKeyRequestBodyBytes = 1 << 20 // 1 MiB
+
+// CreateAPIKeyRequest represents the HTTP payload for creating a rate-limited API token.
+type CreateAPIKeyRequest struct {
+	TimeWindow      int `json:"time_window"`      // Window duration in seconds for counting requests
+	MaxRequests     int `json:"max_requests"`     // Maximum number of requests allowed per window
+	BlockedDuration int `json:"blocked_duration"` // Duration in seconds to block the key when exceeded
+	TokenTTL        int `json:"token_ttl"`        // Token time-to-live in seconds
+}
+
+// CreateAPIKeyResponse represents the HTTP response returned after creating an API token.
+type CreateAPIKeyResponse struct {
+	Token           string `json:"token"`
+	TimeWindow      int    `json:"time_window"`      // Window duration in seconds for counting requests
+	MaxRequests     int    `json:"max_requests"`     // Maximum number of requests allowed per window
+	BlockedDuration int    `json:"blocked_duration"` // Duration in seconds to block the key when exceeded
+	CreatedAt       string `json:"created_at"`       // Creation timestamp in RFC3339 format
+	ExpiresAt       string `json:"expires_at"`       // Expiration timestamp in RFC3339 format
+}
+
+// TokenCreator creates and persists a rate-limited API token configuration.
+type TokenCreator interface {
+	CreateToken(ctx context.Context, timeWindow, maxRequests, blockedDuration, tokenTTL int) (*entity.TokenConfig, error)
+}
 
 // CreateAPIKeyHandler handles HTTP requests for generating rate-limited API keys.
 type CreateAPIKeyHandler interface {
@@ -20,19 +41,19 @@ type CreateAPIKeyHandler interface {
 }
 
 type createAPIKeyHandler struct {
-	usecase  usecase.RateLimiterUseCase
+	creator  TokenCreator
 	response *ResponseHandler
 	logger   *slog.Logger
 }
 
-// NewCreateAPIKeyHandler creates a new CreateAPIKeyHandler with the given use case and logger.
-func NewCreateAPIKeyHandler(uc usecase.RateLimiterUseCase, logger *slog.Logger) CreateAPIKeyHandler {
+// NewCreateAPIKeyHandler creates a new CreateAPIKeyHandler with the given token creator and logger.
+func NewCreateAPIKeyHandler(creator TokenCreator, logger *slog.Logger) CreateAPIKeyHandler {
 	if logger == nil {
 		logger = slog.Default()
 	}
 
 	return &createAPIKeyHandler{
-		usecase:  uc,
+		creator:  creator,
 		response: NewResponseHandler(logger),
 		logger:   logger,
 	}
@@ -66,12 +87,12 @@ func (h *createAPIKeyHandler) Handle(w http.ResponseWriter, r *http.Request) {
 	h.response.RequestResponse(w, r, toCreateAPIKeyResponse(tokenCfg), http.StatusCreated)
 }
 
-func (h *createAPIKeyHandler) createToken(ctx context.Context, req dto.CreateAPIKeyRequest) (*entity.TokenConfig, error) {
-	if h.usecase == nil {
-		return nil, errors.New("rate limiter use case is nil")
+func (h *createAPIKeyHandler) createToken(ctx context.Context, req CreateAPIKeyRequest) (*entity.TokenConfig, error) {
+	if h.creator == nil {
+		return nil, errors.New("token creator is nil")
 	}
 
-	tokenCfg, err := h.usecase.CreateToken(ctx, req.TimeWindow, req.MaxRequests, req.BlockedDuration, req.TokenTTL)
+	tokenCfg, err := h.creator.CreateToken(ctx, req.TimeWindow, req.MaxRequests, req.BlockedDuration, req.TokenTTL)
 	if err != nil {
 		return nil, err
 	}
@@ -85,11 +106,11 @@ func (h *createAPIKeyHandler) writeError(w http.ResponseWriter, r *http.Request,
 	h.response.RequestResponse(w, r, errorResponse{Error: message}, statusCode)
 }
 
-func decodeCreateAPIKeyRequest(w http.ResponseWriter, r *http.Request) (dto.CreateAPIKeyRequest, error) {
-	return decodeStrictJSON[dto.CreateAPIKeyRequest](w, r, maxAPIKeyRequestBodyBytes)
+func decodeCreateAPIKeyRequest(w http.ResponseWriter, r *http.Request) (CreateAPIKeyRequest, error) {
+	return decodeStrictJSON[CreateAPIKeyRequest](w, r, maxAPIKeyRequestBodyBytes)
 }
 
-func validateCreateAPIKeyRequest(req dto.CreateAPIKeyRequest) error {
+func validateCreateAPIKeyRequest(req CreateAPIKeyRequest) error {
 	if req.TimeWindow <= 0 || req.MaxRequests <= 0 || req.BlockedDuration <= 0 || req.TokenTTL < 0 {
 		return errors.New("invalid rate limit parameters")
 	}
@@ -97,8 +118,8 @@ func validateCreateAPIKeyRequest(req dto.CreateAPIKeyRequest) error {
 	return nil
 }
 
-func toCreateAPIKeyResponse(cfg *entity.TokenConfig) dto.CreateAPIKeyResponse {
-	return dto.CreateAPIKeyResponse{
+func toCreateAPIKeyResponse(cfg *entity.TokenConfig) CreateAPIKeyResponse {
+	return CreateAPIKeyResponse{
 		Token:           cfg.Token,
 		TimeWindow:      cfg.TimeWindowSeconds,
 		MaxRequests:     cfg.MaxRequests,

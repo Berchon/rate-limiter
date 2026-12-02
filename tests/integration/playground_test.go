@@ -6,8 +6,8 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/Berchon/rate-limiter/internal/business/dto"
 	"github.com/Berchon/rate-limiter/internal/infra/config"
+	"github.com/Berchon/rate-limiter/internal/infra/http/handler"
 	"github.com/alicebob/miniredis/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -307,7 +307,7 @@ func TestPlaygroundEndpoints(t *testing.T) {
 		require.Equal(t, http.StatusOK, env.do(t, http.MethodGet, "/protected", clientIP, "", nil).Code)
 		require.Equal(t, http.StatusTooManyRequests, env.do(t, http.MethodGet, "/protected", clientIP, "", nil).Code)
 
-		createRec := env.do(t, http.MethodPost, "/api-key", clientIP, "", dto.CreateAPIKeyRequest{
+		createRec := env.do(t, http.MethodPost, "/api-key", clientIP, "", handler.CreateAPIKeyRequest{
 			TimeWindow:      5,
 			MaxRequests:     2,
 			BlockedDuration: 4,
@@ -315,7 +315,7 @@ func TestPlaygroundEndpoints(t *testing.T) {
 		})
 		require.Equal(t, http.StatusCreated, createRec.Code)
 
-		var tokenResp dto.CreateAPIKeyResponse
+		var tokenResp handler.CreateAPIKeyResponse
 		require.NoError(t, json.Unmarshal(createRec.Body.Bytes(), &tokenResp))
 		require.NotEmpty(t, tokenResp.Token)
 

@@ -14,7 +14,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Berchon/rate-limiter/internal/business/dto"
 	"github.com/Berchon/rate-limiter/internal/business/service"
 	"github.com/Berchon/rate-limiter/internal/infra/config"
 	"github.com/Berchon/rate-limiter/internal/infra/http/handler"
@@ -219,7 +218,7 @@ func TestBuildDependencies(t *testing.T) {
 		deps.CreateAPIKeyHandler.Handle(tokRec, tokReq)
 		require.Equal(t, http.StatusCreated, tokRec.Code)
 
-		var tokResp dto.CreateAPIKeyResponse
+		var tokResp handler.CreateAPIKeyResponse
 		require.NoError(t, json.Unmarshal(tokRec.Body.Bytes(), &tokResp))
 		createdAt, err := time.Parse(time.RFC3339, tokResp.CreatedAt)
 		require.NoError(t, err)
@@ -336,31 +335,27 @@ func TestBuildDependencies(t *testing.T) {
 	})
 }
 
-func TestResolveAlgorithm(t *testing.T) {
-	tests := []struct {
-		name    string
-		raw     string
-		want    service.Algorithm
-		wantErr string
-	}{
-		{name: "empty defaults to fixed_window", raw: "", want: service.AlgorithmFixedWindow},
-		{name: "fixed_window", raw: config.AlgorithmFixedWindow, want: service.AlgorithmFixedWindow},
-		{name: "sliding_window", raw: config.AlgorithmSlidingWindow, want: service.AlgorithmSlidingWindow},
-		{name: "unsupported", raw: "leaky_bucket", wantErr: "unsupported rate-limit algorithm"},
-	}
+func TestDependencies_HTTPHandlers(t *testing.T) {
+	t.Run("returns nil for nil receiver", func(t *testing.T) {
+		var deps *Dependencies
+		assert.Nil(t, deps.HTTPHandlers())
+	})
 
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			got, err := resolveAlgorithm(tc.raw)
-			if tc.wantErr != "" {
-				require.ErrorContains(t, err, tc.wantErr)
-				assert.Empty(t, got)
-				return
-			}
-			require.NoError(t, err)
-			assert.Equal(t, tc.want, got)
-		})
-	}
+	t.Run("projects all wired handlers, middleware, and logger", func(t *testing.T) {
+		logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+		deps, err := BuildDependencies(baseConfig(config.StorageTypeMemory), logger)
+		require.NoError(t, err)
+		t.Cleanup(func() { require.NoError(t, deps.Close()) })
+
+		handlers := deps.HTTPHandlers()
+		require.NotNil(t, handlers)
+		assert.Equal(t, deps.GetHealthHandler, handlers.GetHealthHandler)
+		assert.Equal(t, deps.GetPingHandler, handlers.GetPingHandler)
+		assert.Equal(t, deps.CreateAPIKeyHandler, handlers.CreateAPIKeyHandler)
+		assert.Equal(t, deps.PlaygroundHandler, handlers.PlaygroundHandler)
+		assert.Equal(t, deps.RateLimitMiddleware, handlers.RateLimitMiddleware)
+		assert.Same(t, logger, handlers.Logger)
+	})
 }
 
 func TestStoreBuildersAndVerifyRedisConnection(t *testing.T) {
