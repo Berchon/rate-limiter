@@ -13,6 +13,21 @@ Accept: text/html
 GET {{baseUrl}}/playground/config
 Accept: application/json
 
+### 0d. Update Runtime Config (all 7 dynamic rate-limit parameters)
+PUT {{baseUrl}}/playground/config
+Content-Type: application/json
+Accept: application/json
+
+{
+  "rate_limit_algorithm": "sliding_window",
+  "fail_open": false,
+  "rate_by_ip_time_window": 10,
+  "rate_by_ip_max_requests": 5,
+  "rate_by_ip_blocked_duration": 30,
+  "enable_token_limiting": true,
+  "default_token_ttl": 60
+}
+
 ### 1. Health Check (always 200 OK)
 GET {{baseUrl}}/health
 Accept: application/json
