@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"strings"
 	"sync"
 	"time"
 
@@ -57,15 +56,15 @@ func NewStoreWithAlgorithm(client *goredis.Client, alg service.Algorithm) (*Stor
 
 // SaveTokenConfig persists a token configuration in Redis with its configured TTL.
 func (r *Store) SaveTokenConfig(ctx context.Context, cfg *entity.TokenConfig) error {
-	if err := r.validateClient(); err != nil {
+	if err := r.validateClientAndContext(ctx); err != nil {
 		return fmt.Errorf("saving token config: %w", err)
 	}
 
-	rawToken, err := validateTokenConfig(cfg)
-	if err != nil {
+	if err := cfg.Validate(); err != nil {
 		return fmt.Errorf("saving token config: %w", err)
 	}
 
+	rawToken := entity.NormalizeTokenID(cfg.Token)
 	stored := *cfg
 	stored.Token = rawToken
 	data, err := json.Marshal(&stored)
@@ -82,14 +81,11 @@ func (r *Store) SaveTokenConfig(ctx context.Context, cfg *entity.TokenConfig) er
 
 // GetConfigByToken retrieves a token configuration from Redis, returning nil if absent or expired.
 func (r *Store) GetConfigByToken(ctx context.Context, token string) (*entity.TokenConfig, error) {
-	if err := r.validateClient(); err != nil {
-		return nil, fmt.Errorf("getting token config: %w", err)
-	}
-	if err := ctx.Err(); err != nil {
+	if err := r.validateClientAndContext(ctx); err != nil {
 		return nil, fmt.Errorf("getting token config: %w", err)
 	}
 
-	rawToken := normalizeTokenID(token)
+	rawToken := entity.NormalizeTokenID(token)
 	if rawToken == "" {
 		return nil, nil
 	}
@@ -117,10 +113,10 @@ func (r *Store) AddRequest(
 	timestamp int64,
 	maxRequests, timeWindowSec, blockedDuration int,
 ) (service.AddRequestResult, error) {
-	if err := r.validateClientAndKey(key); err != nil {
+	if err := r.validateClientContextAndKey(ctx, key); err != nil {
 		return service.AddRequestResult{}, fmt.Errorf("adding request: %w", err)
 	}
-	if err := validateAddRequestArgs(maxRequests, timeWindowSec, blockedDuration); err != nil {
+	if err := entity.ValidateRateLimitPolicy(maxRequests, timeWindowSec, blockedDuration); err != nil {
 		return service.AddRequestResult{}, fmt.Errorf("adding request: %w", err)
 	}
 
@@ -135,7 +131,7 @@ func (r *Store) AddRequest(
 
 // Block explicitly blocks the given key for durationSec seconds.
 func (r *Store) Block(ctx context.Context, key entity.LimiterKey, durationSec int) error {
-	if err := r.validateClientAndKey(key); err != nil {
+	if err := r.validateClientContextAndKey(ctx, key); err != nil {
 		return fmt.Errorf("blocking key: %w", err)
 	}
 	if durationSec <= 0 {
@@ -154,7 +150,7 @@ func (r *Store) Block(ctx context.Context, key entity.LimiterKey, durationSec in
 
 // IsBlocked checks whether the given key is currently blocked and returns its remaining block duration.
 func (r *Store) IsBlocked(ctx context.Context, key entity.LimiterKey) (service.BlockStatus, error) {
-	if err := r.validateClientAndKey(key); err != nil {
+	if err := r.validateClientContextAndKey(ctx, key); err != nil {
 		return service.BlockStatus{}, fmt.Errorf("checking block status: %w", err)
 	}
 
@@ -179,7 +175,7 @@ func (r *Store) IsBlocked(ctx context.Context, key entity.LimiterKey) (service.B
 
 // ResetKey removes the rate-limit window, block state, and stored configuration keys for the given key.
 func (r *Store) ResetKey(ctx context.Context, key entity.LimiterKey) error {
-	if err := r.validateClientAndKey(key); err != nil {
+	if err := r.validateClientContextAndKey(ctx, key); err != nil {
 		return fmt.Errorf("resetting key: %w", err)
 	}
 
@@ -220,55 +216,18 @@ func (r *Store) validateClient() error {
 	return nil
 }
 
-func (r *Store) validateClientAndKey(key entity.LimiterKey) error {
+func (r *Store) validateClientAndContext(ctx context.Context) error {
 	if err := r.validateClient(); err != nil {
 		return err
 	}
-	return validateLimiterKey(key)
+	return ctx.Err()
 }
 
-func validateLimiterKey(key entity.LimiterKey) error {
-	if strings.TrimSpace(key.Prefix) == "" || strings.TrimSpace(key.Value) == "" {
-		return errors.New("limiter key prefix and value must be non-empty")
+func (r *Store) validateClientContextAndKey(ctx context.Context, key entity.LimiterKey) error {
+	if err := r.validateClientAndContext(ctx); err != nil {
+		return err
 	}
-	return nil
-}
-
-func validateTokenConfig(cfg *entity.TokenConfig) (string, error) {
-	if cfg == nil {
-		return "", errors.New("config cannot be nil")
-	}
-
-	rawToken := normalizeTokenID(cfg.Token)
-	if rawToken == "" {
-		return "", errors.New("token cannot be empty")
-	}
-	if cfg.MaxRequests <= 0 {
-		return "", fmt.Errorf("maxRequests must be positive, got %d", cfg.MaxRequests)
-	}
-	if cfg.TimeWindowSeconds <= 0 {
-		return "", fmt.Errorf("timeWindowSec must be positive, got %d", cfg.TimeWindowSeconds)
-	}
-	if cfg.BlockedDurationSeconds < 0 {
-		return "", fmt.Errorf("blockedDuration cannot be negative, got %d", cfg.BlockedDurationSeconds)
-	}
-	if cfg.TokenTTLSeconds <= 0 {
-		return "", fmt.Errorf("token TTL must be positive, got %d", cfg.TokenTTLSeconds)
-	}
-	return rawToken, nil
-}
-
-func validateAddRequestArgs(maxRequests, timeWindowSec, blockedDuration int) error {
-	if maxRequests <= 0 {
-		return fmt.Errorf("maxRequests must be positive, got %d", maxRequests)
-	}
-	if timeWindowSec <= 0 {
-		return fmt.Errorf("timeWindowSec must be positive, got %d", timeWindowSec)
-	}
-	if blockedDuration < 0 {
-		return fmt.Errorf("blockedDuration cannot be negative, got %d", blockedDuration)
-	}
-	return nil
+	return key.Validate()
 }
 
 func parseAddRequestResult(key entity.LimiterKey, res []int64) (service.AddRequestResult, error) {
@@ -288,10 +247,6 @@ func parseAddRequestResult(key entity.LimiterKey, res []int64) (service.AddReque
 		ResetSeconds:      res[2],
 		RetryAfterSeconds: int(res[3]),
 	}, nil
-}
-
-func normalizeTokenID(token string) string {
-	return entity.NormalizeTokenID(token)
 }
 
 func tokenConfigKey(rawToken string) string {

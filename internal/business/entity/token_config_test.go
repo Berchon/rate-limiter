@@ -158,3 +158,98 @@ func TestNormalizeTokenID(t *testing.T) {
 		})
 	}
 }
+
+func TestValidateRateLimitPolicy(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name            string
+		maxRequests     int
+		timeWindowSec   int
+		blockedDuration int
+		wantErrContains string
+	}{
+		{name: "valid with zero block", maxRequests: 1, timeWindowSec: 1, blockedDuration: 0},
+		{name: "valid with positive block", maxRequests: 100, timeWindowSec: 60, blockedDuration: 300},
+		{name: "zero maxRequests", maxRequests: 0, timeWindowSec: 10, blockedDuration: 5, wantErrContains: "maxRequests must be positive"},
+		{name: "negative maxRequests", maxRequests: -2, timeWindowSec: 10, blockedDuration: 5, wantErrContains: "maxRequests must be positive"},
+		{name: "zero timeWindowSec", maxRequests: 5, timeWindowSec: 0, blockedDuration: 5, wantErrContains: "timeWindowSec must be positive"},
+		{name: "negative timeWindowSec", maxRequests: 5, timeWindowSec: -1, blockedDuration: 5, wantErrContains: "timeWindowSec must be positive"},
+		{name: "negative blockedDuration", maxRequests: 5, timeWindowSec: 10, blockedDuration: -1, wantErrContains: "blockedDuration cannot be negative"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			err := entity.ValidateRateLimitPolicy(tc.maxRequests, tc.timeWindowSec, tc.blockedDuration)
+			if tc.wantErrContains != "" {
+				require.ErrorContains(t, err, tc.wantErrContains)
+				return
+			}
+			require.NoError(t, err)
+		})
+	}
+}
+
+func TestValidateTokenPolicy(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name            string
+		timeWindow      int
+		maxRequests     int
+		blockedDuration int
+		tokenTTL        int
+		wantErrContains string
+	}{
+		{name: "valid minimum policy with zero block", timeWindow: 1, maxRequests: 1, blockedDuration: 0, tokenTTL: 1},
+		{name: "valid policy with positive block", timeWindow: 60, maxRequests: 100, blockedDuration: 300, tokenTTL: 3600},
+		{name: "invalid window policy delegates to ValidateRateLimitPolicy", timeWindow: 10, maxRequests: 0, blockedDuration: 10, tokenTTL: 60, wantErrContains: "maxRequests must be positive"},
+		{name: "zero token TTL", timeWindow: 10, maxRequests: 5, blockedDuration: 10, tokenTTL: 0, wantErrContains: "token TTL must be positive"},
+		{name: "negative token TTL", timeWindow: 10, maxRequests: 5, blockedDuration: 10, tokenTTL: -10, wantErrContains: "token TTL must be positive"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			err := entity.ValidateTokenPolicy(tc.timeWindow, tc.maxRequests, tc.blockedDuration, tc.tokenTTL)
+			if tc.wantErrContains != "" {
+				require.ErrorContains(t, err, tc.wantErrContains)
+				return
+			}
+			require.NoError(t, err)
+		})
+	}
+}
+
+func TestTokenConfig_Validate(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name            string
+		cfg             *entity.TokenConfig
+		wantErrContains string
+	}{
+		{name: "valid token config", cfg: entity.NewTokenConfig("tok-1", 10, 5, 30, 60)},
+		{name: "valid prefixed token with zero block", cfg: entity.NewTokenConfig("  token:tok-2  ", 10, 5, 0, 60)},
+		{name: "nil config", cfg: nil, wantErrContains: "config cannot be nil"},
+		{name: "empty token", cfg: entity.NewTokenConfig("", 10, 5, 30, 60), wantErrContains: "token cannot be empty"},
+		{name: "prefix-only token", cfg: entity.NewTokenConfig("  token:  ", 10, 5, 30, 60), wantErrContains: "token cannot be empty"},
+		{name: "invalid policy delegates to ValidateTokenPolicy", cfg: entity.NewTokenConfig("tok-3", 10, 0, 30, 60), wantErrContains: "maxRequests must be positive"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			err := tc.cfg.Validate()
+			if tc.wantErrContains != "" {
+				require.ErrorContains(t, err, tc.wantErrContains)
+				return
+			}
+			require.NoError(t, err)
+		})
+	}
+}

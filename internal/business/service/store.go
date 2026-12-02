@@ -3,6 +3,7 @@ package service
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/Berchon/rate-limiter/internal/business/entity"
 )
@@ -20,6 +21,18 @@ const (
 // Valid reports whether a is one of the supported rate-limiting algorithms.
 func (a Algorithm) Valid() bool {
 	return a == AlgorithmFixedWindow || a == AlgorithmSlidingWindow
+}
+
+// ParseAlgorithm resolves raw into a supported Algorithm, defaulting an empty string to AlgorithmFixedWindow.
+func ParseAlgorithm(raw string) (Algorithm, error) {
+	alg := Algorithm(raw)
+	if alg == "" {
+		return AlgorithmFixedWindow, nil
+	}
+	if !alg.Valid() {
+		return "", fmt.Errorf("unsupported rate-limit algorithm %q", raw)
+	}
+	return alg, nil
 }
 
 // AlgorithmSwitcher is implemented by stores whose rate-limiting algorithm can change while running.
@@ -48,6 +61,9 @@ type LimiterStore interface {
 	SaveTokenConfig(ctx context.Context, cfg *entity.TokenConfig) error
 
 	// AddRequest records a request for the key and returns the typed rate-limit check result.
+	// The timestamp parameter (Unix milliseconds) is used by distributed sliding-window stores
+	// (falling back to the store clock when <= 0); backends with an internal clock (such as
+	// InMemoryStore) evaluate windows and blocks against their own clock.
 	AddRequest(ctx context.Context, key entity.LimiterKey, timestamp int64, maxRequests, timeWindowSec, blockedDuration int) (AddRequestResult, error)
 
 	// GetConfigByToken returns the token configuration, or nil if it does not exist or has expired.
