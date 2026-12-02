@@ -16,7 +16,10 @@ import (
 
 const tokenKeyPrefix = "token"
 
-var _ service.LimiterStore = (*InMemoryStore)(nil)
+var (
+	_ service.LimiterStore      = (*InMemoryStore)(nil)
+	_ service.AlgorithmSwitcher = (*InMemoryStore)(nil)
+)
 
 type tokenConfigEntry struct {
 	cfg       entity.TokenConfig
@@ -188,6 +191,20 @@ func (s *InMemoryStore) ResetKey(ctx context.Context, key entity.LimiterKey) err
 	s.strategy.delete(k)
 	delete(s.blocked, k)
 	delete(s.tokenConfigs, k)
+	return nil
+}
+
+// SetAlgorithm switches the rate-limiting algorithm used by subsequent AddRequest calls.
+// Request counters of the previous algorithm are discarded; active blocks and token configs are preserved.
+func (s *InMemoryStore) SetAlgorithm(alg service.Algorithm) error {
+	strategy, err := newWindowStrategy(alg)
+	if err != nil {
+		return err
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.strategy = strategy
 	return nil
 }
 
