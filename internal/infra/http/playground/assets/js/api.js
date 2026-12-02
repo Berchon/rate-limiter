@@ -24,6 +24,16 @@ export async function fetchRuntimeConfig() {
   return parseJSONSafely(res);
 }
 
+export async function updateRuntimeConfig(payload) {
+  const res = await fetch("/playground/config", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload)
+  });
+  const data = await parseJSONSafely(res);
+  return { ok: res.ok, status: res.status, data };
+}
+
 export async function createAPIKey(payload) {
   const res = await fetch("/api-key", {
     method: "POST",

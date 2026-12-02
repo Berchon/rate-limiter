@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"math"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Berchon/rate-limiter/internal/business/entity"
@@ -20,12 +21,17 @@ const (
 	blockedKeySuffix = ":blocked"
 )
 
-var _ service.LimiterStore = (*Store)(nil)
+var (
+	_ service.LimiterStore      = (*Store)(nil)
+	_ service.AlgorithmSwitcher = (*Store)(nil)
+)
 
 // Store is a Redis-backed implementation of service.LimiterStore.
 type Store struct {
-	client   *goredis.Client
-	strategy windowStrategy
+	client *goredis.Client
+
+	strategyMu sync.RWMutex
+	strategy   windowStrategy
 }
 
 // NewStore creates a new Store backed by the provided Redis client using the fixed-window algorithm.
@@ -183,7 +189,24 @@ func (r *Store) ResetKey(ctx context.Context, key entity.LimiterKey) error {
 	return nil
 }
 
+// SetAlgorithm switches the rate-limiting algorithm used by subsequent AddRequest calls.
+// Counters of the previous algorithm are left to expire through their own TTLs.
+func (r *Store) SetAlgorithm(alg service.Algorithm) error {
+	strategy, err := newWindowStrategy(alg)
+	if err != nil {
+		return err
+	}
+
+	r.strategyMu.Lock()
+	defer r.strategyMu.Unlock()
+	r.strategy = strategy
+	return nil
+}
+
 func (r *Store) activeStrategy() windowStrategy {
+	r.strategyMu.RLock()
+	defer r.strategyMu.RUnlock()
+
 	if r.strategy == nil {
 		return fixedWindowStrategy{}
 	}

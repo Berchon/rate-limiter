@@ -17,6 +17,17 @@ const (
 	AlgorithmSlidingWindow Algorithm = "sliding_window"
 )
 
+// Valid reports whether a is one of the supported rate-limiting algorithms.
+func (a Algorithm) Valid() bool {
+	return a == AlgorithmFixedWindow || a == AlgorithmSlidingWindow
+}
+
+// AlgorithmSwitcher is implemented by stores whose rate-limiting algorithm can change while running.
+type AlgorithmSwitcher interface {
+	// SetAlgorithm makes subsequent AddRequest calls use alg. In-flight requests finish with the previous one.
+	SetAlgorithm(alg Algorithm) error
+}
+
 // AddRequestResult represents the typed outcome of recording a request in the store.
 type AddRequestResult struct {
 	Allowed           bool

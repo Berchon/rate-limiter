@@ -46,7 +46,32 @@ export function queryElements() {
     count429: document.getElementById("count-429"),
     countErr: document.getElementById("count-err"),
     requestLog: document.getElementById("request-log"),
-    btnClearLog: document.getElementById("btn-clear-log")
+    btnClearLog: document.getElementById("btn-clear-log"),
+    ...queryRuntimeConfigElements()
+  };
+}
+
+function queryRuntimeConfigElements() {
+  return {
+    runtimeForm: document.getElementById("runtime-form"),
+    rcStepButtons: document.querySelectorAll(".stepper-btn"),
+    rcPanels: document.querySelectorAll(".rc-panel"),
+    rcBack: document.getElementById("rc-back"),
+    rcNext: document.getElementById("rc-next"),
+    rcApply: document.getElementById("rc-apply"),
+    rcReset: document.getElementById("rc-reset"),
+    rcStatus: document.getElementById("rc-status"),
+    rcReview: document.getElementById("rc-review"),
+    rcAlgButtons: document.querySelectorAll(".rc-alg-btn"),
+    rcAlgHint: document.getElementById("rc-alg-hint"),
+    rcInputs: {
+      rate_by_ip_time_window: document.getElementById("rc-ip-window"),
+      rate_by_ip_max_requests: document.getElementById("rc-ip-max"),
+      rate_by_ip_blocked_duration: document.getElementById("rc-ip-blocked"),
+      enable_token_limiting: document.getElementById("rc-token-limiting"),
+      default_token_ttl: document.getElementById("rc-token-ttl"),
+      fail_open: document.getElementById("rc-fail-open")
+    }
   };
 }
 

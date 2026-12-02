@@ -47,14 +47,35 @@ type resolvedPolicy struct {
 	cfg *entity.TokenConfig
 }
 
+// ConfigSource provides the rate-limiter settings in effect at the moment of each evaluation.
+type ConfigSource interface {
+	Current() RateLimiterConfig
+}
+
 type rateLimiterUseCase struct {
 	store  service.LimiterStore
 	cfg    RateLimiterConfig
+	source ConfigSource
 	logger *slog.Logger
 }
 
-// NewRateLimiterUseCase creates a new RateLimiterUseCase with the given store, configuration, and logger.
+// NewRateLimiterUseCase creates a new RateLimiterUseCase with the given store, fixed configuration, and logger.
 func NewRateLimiterUseCase(store service.LimiterStore, cfg RateLimiterConfig, logger *slog.Logger) RateLimiterUseCase {
+	return newRateLimiterUseCase(store, cfg, nil, logger)
+}
+
+// NewRateLimiterUseCaseWithSource creates a RateLimiterUseCase that reads its settings from source on every call,
+// allowing them to change while the application is running.
+func NewRateLimiterUseCaseWithSource(store service.LimiterStore, source ConfigSource, logger *slog.Logger) RateLimiterUseCase {
+	return newRateLimiterUseCase(store, RateLimiterConfig{}, source, logger)
+}
+
+func newRateLimiterUseCase(
+	store service.LimiterStore,
+	cfg RateLimiterConfig,
+	source ConfigSource,
+	logger *slog.Logger,
+) RateLimiterUseCase {
 	if logger == nil {
 		logger = slog.Default()
 	}
@@ -62,8 +83,16 @@ func NewRateLimiterUseCase(store service.LimiterStore, cfg RateLimiterConfig, lo
 	return &rateLimiterUseCase{
 		store:  store,
 		cfg:    cfg,
+		source: source,
 		logger: logger,
 	}
+}
+
+func (uc *rateLimiterUseCase) currentConfig() RateLimiterConfig {
+	if uc.source != nil {
+		return uc.source.Current()
+	}
+	return uc.cfg
 }
 
 // CreateToken generates a new API token and persists its rate-limit policy in the store.
@@ -153,7 +182,8 @@ func (uc *rateLimiterUseCase) IsBlocked(ctx context.Context, key entity.LimiterK
 func (uc *rateLimiterUseCase) resolvePolicy(ctx context.Context, ip, token string) (resolvedPolicy, error) {
 	canonicalIP := strings.TrimSpace(ip)
 	canonicalToken := entity.NormalizeTokenID(token)
-	if uc.cfg.EnableTokenLimiting && canonicalToken != "" {
+	cfg := uc.currentConfig()
+	if cfg.EnableTokenLimiting && canonicalToken != "" {
 		policy, found, err := uc.resolveTokenPolicy(ctx, canonicalToken)
 		if err != nil {
 			return resolvedPolicy{}, err
@@ -165,7 +195,7 @@ func (uc *rateLimiterUseCase) resolvePolicy(ctx context.Context, ip, token strin
 		uc.logger.Debug("token not found or expired, falling back to ip policy", "ip", canonicalIP)
 	}
 
-	return uc.ipPolicy(canonicalIP), nil
+	return uc.ipPolicy(cfg, canonicalIP), nil
 }
 
 func (uc *rateLimiterUseCase) resolveTokenPolicy(ctx context.Context, token string) (resolvedPolicy, bool, error) {
@@ -189,12 +219,12 @@ func (uc *rateLimiterUseCase) resolveTokenPolicy(ctx context.Context, token stri
 	}, true, nil
 }
 
-func (uc *rateLimiterUseCase) ipPolicy(ip string) resolvedPolicy {
+func (uc *rateLimiterUseCase) ipPolicy(limits RateLimiterConfig, ip string) resolvedPolicy {
 	canonicalIP := strings.TrimSpace(ip)
 	cfg := &entity.TokenConfig{
-		MaxRequests:            uc.cfg.IPMaxRequests,
-		TimeWindowSeconds:      uc.cfg.IPTimeWindowSec,
-		BlockedDurationSeconds: uc.cfg.IPBlockedDuration,
+		MaxRequests:            limits.IPMaxRequests,
+		TimeWindowSeconds:      limits.IPTimeWindowSec,
+		BlockedDurationSeconds: limits.IPBlockedDuration,
 	}
 
 	uc.logger.Debug("rate limit policy resolved",
@@ -318,7 +348,7 @@ func (uc *rateLimiterUseCase) ensureBlocked(
 
 func (uc *rateLimiterUseCase) resolveTokenTTL(requestedTTL int) int {
 	if requestedTTL <= 0 {
-		return uc.cfg.DefaultTokenTTL
+		return uc.currentConfig().DefaultTokenTTL
 	}
 	return requestedTTL
 }

@@ -54,9 +54,17 @@ func BuildDependencies(cfg *config.Config, logger *slog.Logger) (*Dependencies, 
 		return nil, err
 	}
 
-	rateLimiterUC := buildRateLimiterUseCase(store, cfg, logger)
+	runtime, err := buildRuntimeConfig(store, cfg, alg, logger)
+	if err != nil {
+		if closer != nil {
+			_ = closer.Close()
+		}
+		return nil, fmt.Errorf("building runtime config: %w", err)
+	}
 
-	return wireHTTPDependencies(rateLimiterUC, cfg, alg, closer, logger), nil
+	rateLimiterUC := usecase.NewRateLimiterUseCaseWithSource(store, runtime, logger)
+
+	return wireHTTPDependencies(runtime, rateLimiterUC, cfg, closer, logger), nil
 }
 
 // Close releases external resources owned by the dependency container, such as the Redis client.
@@ -82,36 +90,44 @@ func resolveLogger(logger *slog.Logger) *slog.Logger {
 	return logger
 }
 
-func buildRateLimiterUseCase(store service.LimiterStore, cfg *config.Config, logger *slog.Logger) usecase.RateLimiterUseCase {
-	return usecase.NewRateLimiterUseCase(
-		store,
-		usecase.RateLimiterConfig{
-			IPMaxRequests:       cfg.RateByIPMaxRequests,
-			IPTimeWindowSec:     cfg.RateByIPTimeWindow,
-			IPBlockedDuration:   cfg.RateByIPBlockedDuration,
-			EnableTokenLimiting: cfg.EnableTokenLimiting,
-			DefaultTokenTTL:     cfg.DefaultTokenTTL,
+func buildRuntimeConfig(store service.LimiterStore, cfg *config.Config, alg service.Algorithm, logger *slog.Logger) (*usecase.RuntimeConfig, error) {
+	switcher, _ := store.(service.AlgorithmSwitcher)
+
+	return usecase.NewRuntimeConfig(
+		usecase.RuntimeSettings{
+			RateLimiterConfig: usecase.RateLimiterConfig{
+				IPMaxRequests:       cfg.RateByIPMaxRequests,
+				IPTimeWindowSec:     cfg.RateByIPTimeWindow,
+				IPBlockedDuration:   cfg.RateByIPBlockedDuration,
+				EnableTokenLimiting: cfg.EnableTokenLimiting,
+				DefaultTokenTTL:     cfg.DefaultTokenTTL,
+			},
+			FailOpen:  cfg.FailOpen,
+			Algorithm: alg,
 		},
+		switcher,
 		logger,
 	)
 }
 
-func wireHTTPDependencies(rateLimiterUC usecase.RateLimiterUseCase, cfg *config.Config, alg service.Algorithm, closer io.Closer, logger *slog.Logger) *Dependencies {
+func wireHTTPDependencies(runtime *usecase.RuntimeConfig, rateLimiterUC usecase.RateLimiterUseCase, cfg *config.Config, closer io.Closer, logger *slog.Logger) *Dependencies {
+	snapshot := runtime.Snapshot()
+
 	return &Dependencies{
 		GetHealthHandler:    handler.NewGetHealthHandler(logger),
 		GetPingHandler:      handler.NewGetPingHandler(logger),
 		CreateAPIKeyHandler: handler.NewCreateAPIKeyHandler(rateLimiterUC, logger),
 		PlaygroundHandler: handler.NewPlaygroundHandler(handler.PlaygroundConfig{
 			StorageType:             cfg.StorageType,
-			RateLimitAlgorithm:      string(alg),
-			FailOpen:                cfg.FailOpen,
-			RateByIPTimeWindow:      cfg.RateByIPTimeWindow,
-			RateByIPMaxRequests:     cfg.RateByIPMaxRequests,
-			RateByIPBlockedDuration: cfg.RateByIPBlockedDuration,
-			EnableTokenLimiting:     cfg.EnableTokenLimiting,
-			DefaultTokenTTL:         cfg.DefaultTokenTTL,
-		}, logger),
-		RateLimitMiddleware: middleware.NewRateLimitMiddleware(rateLimiterUC, cfg.FailOpen, logger),
+			RateLimitAlgorithm:      string(snapshot.Algorithm),
+			FailOpen:                snapshot.FailOpen,
+			RateByIPTimeWindow:      snapshot.IPTimeWindowSec,
+			RateByIPMaxRequests:     snapshot.IPMaxRequests,
+			RateByIPBlockedDuration: snapshot.IPBlockedDuration,
+			EnableTokenLimiting:     snapshot.EnableTokenLimiting,
+			DefaultTokenTTL:         snapshot.DefaultTokenTTL,
+		}, logger, handler.WithRuntimeSettings(runtime)),
+		RateLimitMiddleware: middleware.NewRateLimitMiddlewareWithPolicy(rateLimiterUC, runtime.FailOpen, logger),
 		closer:              closer,
 	}
 }
