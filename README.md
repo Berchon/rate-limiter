@@ -383,7 +383,6 @@ Activated via `make setup-hooks` (`git config core.hooksPath .githooks`):
 ├── cmd/webapp/main.go                   # Application entrypoint
 ├── internal/
 │   ├── business/
-│   │   ├── dto/                         # Input/output DTOs (api_key.go)
 │   │   ├── entity/                      # Domain entities & RateLimitDecision
 │   │   ├── service/                     # LimiterStore interface contract
 │   │   └── usecase/                     # RateLimiterUseCase, benchmarks & mocks
