@@ -143,16 +143,25 @@ func TestStoreContract(t *testing.T) {
 				assert.Error(t, err)
 			})
 
-			t.Run("honors cancelled contexts", func(t *testing.T) {
+			t.Run("honors cancelled contexts consistently across all operations", func(t *testing.T) {
 				store := f.new(t)
 				cancelled, cancel := context.WithCancel(ctx)
 				cancel()
 
-				_, err := store.AddRequest(cancelled, key, time.Now().UnixMilli(), 5, 5, 5)
+				assert.ErrorIs(t, store.SaveTokenConfig(cancelled, nil), context.Canceled)
+
+				_, err := store.GetConfigByToken(cancelled, "")
 				assert.ErrorIs(t, err, context.Canceled)
 
-				_, err = store.GetConfigByToken(cancelled, "")
+				_, err = store.AddRequest(cancelled, entity.LimiterKey{}, time.Now().UnixMilli(), 0, 0, -1)
 				assert.ErrorIs(t, err, context.Canceled)
+
+				assert.ErrorIs(t, store.Block(cancelled, entity.LimiterKey{}, 0), context.Canceled)
+
+				_, err = store.IsBlocked(cancelled, entity.LimiterKey{})
+				assert.ErrorIs(t, err, context.Canceled)
+
+				assert.ErrorIs(t, store.ResetKey(cancelled, entity.LimiterKey{}), context.Canceled)
 			})
 		})
 	}
@@ -212,15 +221,35 @@ func TestDependenciesAndServerWiring(t *testing.T) {
 	_, err := di.BuildDependencies(nil, discardLogger())
 	require.Error(t, err)
 
+	var nilDeps *di.Dependencies
+	assert.Nil(t, nilDeps.HTTPHandlers())
+
 	cfg := loadConfigWithOptions(t, "", defaultEnvOptions(config.StorageTypeMemory, config.AlgorithmFixedWindow))
+
+	invalidAlgCfg := *cfg
+	invalidAlgCfg.RateLimitAlgorithm = "token_bucket"
+	_, err = di.BuildDependencies(&invalidAlgCfg, discardLogger())
+	require.Error(t, err)
+
+	defaultAlgCfg := *cfg
+	defaultAlgCfg.RateLimitAlgorithm = ""
+	defaultDeps, err := di.BuildDependencies(&defaultAlgCfg, discardLogger())
+	require.NoError(t, err)
+	require.NoError(t, defaultDeps.Close())
+
 	deps, err := di.BuildDependencies(cfg, discardLogger())
 	require.NoError(t, err)
 
-	srv := httpInfra.NewServer(cfg, deps, discardLogger())
+	srv := httpInfra.NewServer(cfg, deps.HTTPHandlers(), discardLogger())
 	req := httptest.NewRequest(http.MethodGet, "/health", nil)
 	rr := httptest.NewRecorder()
 	srv.Router().ServeHTTP(rr, req)
 	assert.Equal(t, http.StatusOK, rr.Code)
+
+	nilSrv := httpInfra.NewServer(cfg, nil, discardLogger())
+	nilRR := httptest.NewRecorder()
+	nilSrv.Router().ServeHTTP(nilRR, httptest.NewRequest(http.MethodGet, "/health", nil))
+	assert.Equal(t, http.StatusNotFound, nilRR.Code)
 
 	require.NoError(t, deps.Close())
 	require.NoError(t, deps.Close())

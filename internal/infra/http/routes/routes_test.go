@@ -1,6 +1,7 @@
 package routes
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"io"
@@ -10,35 +11,42 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Berchon/rate-limiter/internal/business/dto"
-	"github.com/Berchon/rate-limiter/internal/infra/config"
-	"github.com/Berchon/rate-limiter/internal/infra/di"
+	"github.com/Berchon/rate-limiter/internal/business/usecase"
+	"github.com/Berchon/rate-limiter/internal/infra/http/handler"
+	"github.com/Berchon/rate-limiter/internal/infra/http/middleware"
+	"github.com/Berchon/rate-limiter/internal/infra/storage"
 	"github.com/go-chi/chi"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-func newTestDependencies(t *testing.T, maxRequests int) *di.Dependencies {
-	t.Helper()
-
-	cfg := &config.Config{
-		Port:                    "8080",
-		StorageType:             config.StorageTypeMemory,
-		RateByIPTimeWindow:      5,
-		RateByIPMaxRequests:     maxRequests,
-		RateByIPBlockedDuration: 30,
-		EnableTokenLimiting:     true,
-		DefaultTokenTTL:         60,
-	}
-
+func newTestHandlers(maxRequests int) *Handlers {
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	deps, err := di.BuildDependencies(cfg, logger)
-	require.NoError(t, err)
-	t.Cleanup(func() {
-		require.NoError(t, deps.Close())
-	})
+	store := storage.NewInMemoryStore()
+	uc := usecase.NewRateLimiterUseCase(store, usecase.RateLimiterConfig{
+		IPMaxRequests:       maxRequests,
+		IPTimeWindowSec:     5,
+		IPBlockedDuration:   30,
+		EnableTokenLimiting: true,
+		DefaultTokenTTL:     60,
+	}, logger)
 
-	return deps
+	return &Handlers{
+		GetHealthHandler:    handler.NewGetHealthHandler(logger),
+		GetPingHandler:      handler.NewGetPingHandler(logger),
+		CreateAPIKeyHandler: handler.NewCreateAPIKeyHandler(uc, logger),
+		PlaygroundHandler: handler.NewPlaygroundHandler(handler.PlaygroundConfig{
+			StorageType:             "memory",
+			RateLimitAlgorithm:      "fixed_window",
+			RateByIPTimeWindow:      5,
+			RateByIPMaxRequests:     maxRequests,
+			RateByIPBlockedDuration: 30,
+			EnableTokenLimiting:     true,
+			DefaultTokenTTL:         60,
+		}, logger),
+		RateLimitMiddleware: middleware.NewRateLimitMiddleware(uc, false, logger),
+		Logger:              logger,
+	}
 }
 
 type failingResponseWriter struct {
@@ -63,8 +71,8 @@ func (w *failingResponseWriter) Write([]byte) (int, error) {
 
 func TestRegisterRoutes(t *testing.T) {
 	t.Run("registers public endpoints and creates router when nil", func(t *testing.T) {
-		deps := newTestDependencies(t, 2)
-		router := RegisterRoutes(nil, deps)
+		handlers := newTestHandlers(2)
+		router := RegisterRoutes(nil, handlers)
 		require.NotNil(t, router)
 
 		tests := []struct {
@@ -109,8 +117,8 @@ func TestRegisterRoutes(t *testing.T) {
 	})
 
 	t.Run("registers POST /api-key", func(t *testing.T) {
-		deps := newTestDependencies(t, 2)
-		router := RegisterRoutes(nil, deps)
+		handlers := newTestHandlers(2)
+		router := RegisterRoutes(nil, handlers)
 
 		body := `{"time_window":10,"max_requests":5,"blocked_duration":30,"token_ttl":0}`
 		req := httptest.NewRequest(http.MethodPost, "/api-key", strings.NewReader(body))
@@ -119,15 +127,15 @@ func TestRegisterRoutes(t *testing.T) {
 		router.ServeHTTP(rec, req)
 
 		require.Equal(t, http.StatusCreated, rec.Code)
-		var resp dto.CreateAPIKeyResponse
+		var resp handler.CreateAPIKeyResponse
 		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
 		assert.NotEmpty(t, resp.Token)
 		assert.Equal(t, 5, resp.MaxRequests)
 	})
 
 	t.Run("protects GET /protected with rate-limit middleware", func(t *testing.T) {
-		deps := newTestDependencies(t, 1)
-		router := RegisterRoutes(nil, deps)
+		handlers := newTestHandlers(1)
+		router := RegisterRoutes(nil, handlers)
 
 		req1 := httptest.NewRequest(http.MethodGet, "/protected", nil)
 		req1.RemoteAddr = "192.0.2.10:12345"
@@ -150,8 +158,8 @@ func TestRegisterRoutes(t *testing.T) {
 	})
 
 	t.Run("serves playground routes without consuming rate-limit quota", func(t *testing.T) {
-		deps := newTestDependencies(t, 1)
-		router := RegisterRoutes(nil, deps)
+		handlers := newTestHandlers(1)
+		router := RegisterRoutes(nil, handlers)
 
 		for _, p := range []string{"/", "/playground", "/playground/config", "/assets/css/theme.css", "/assets/js/main.js"} {
 			req := httptest.NewRequest(http.MethodGet, p, nil)
@@ -165,11 +173,12 @@ func TestRegisterRoutes(t *testing.T) {
 	})
 
 	t.Run("reuses provided router and omits playground routes when PlaygroundHandler is nil", func(t *testing.T) {
-		deps := newTestDependencies(t, 2)
-		deps.PlaygroundHandler = nil
+		handlers := newTestHandlers(2)
+		handlers.PlaygroundHandler = nil
+		handlers.Logger = nil
 
 		existing := chi.NewRouter()
-		router := RegisterRoutes(existing, deps)
+		router := RegisterRoutes(existing, handlers)
 		assert.Same(t, existing, router)
 
 		for _, p := range []string{"/", "/playground", "/playground/config", "/assets/js/main.js"} {
@@ -183,7 +192,7 @@ func TestRegisterRoutes(t *testing.T) {
 		assert.Equal(t, http.StatusOK, rec.Code)
 	})
 
-	t.Run("handles nil dependencies without panicking", func(t *testing.T) {
+	t.Run("handles nil handlers without panicking", func(t *testing.T) {
 		var router *chi.Mux
 		require.NotPanics(t, func() {
 			router = RegisterRoutes(nil, nil)
@@ -196,8 +205,8 @@ func TestRegisterRoutes(t *testing.T) {
 	})
 
 	t.Run("keeps /health, /ping, and POST /api-key accessible without rate-limit headers even when IP is blocked", func(t *testing.T) {
-		deps := newTestDependencies(t, 1)
-		router := RegisterRoutes(nil, deps)
+		handlers := newTestHandlers(1)
+		router := RegisterRoutes(nil, handlers)
 		clientAddr := "198.51.100.40:50000"
 
 		// Exhaust IP quota and trigger block on /protected.
@@ -238,8 +247,8 @@ func TestRegisterRoutes(t *testing.T) {
 	})
 
 	t.Run("enforces 405 Method Not Allowed and 404 Not Found routing contract", func(t *testing.T) {
-		deps := newTestDependencies(t, 2)
-		router := RegisterRoutes(nil, deps)
+		handlers := newTestHandlers(2)
+		router := RegisterRoutes(nil, handlers)
 
 		cases := []struct {
 			method     string
@@ -268,20 +277,23 @@ func TestHandleProtected(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, "/protected", nil)
 		rec := httptest.NewRecorder()
 
-		handleProtected(rec, req)
+		handleProtected(rec, req, slog.New(slog.NewTextHandler(io.Discard, nil)))
 
 		assert.Equal(t, http.StatusOK, rec.Code)
 		assert.Equal(t, "text/plain; charset=utf-8", rec.Header().Get("Content-Type"))
 		assert.Equal(t, "protected content", rec.Body.String())
 	})
 
-	t.Run("handles response write error without panicking", func(t *testing.T) {
+	t.Run("logs response write error to injected logger without panicking", func(t *testing.T) {
+		var logBuf bytes.Buffer
+		logger := slog.New(slog.NewTextHandler(&logBuf, nil))
 		req := httptest.NewRequest(http.MethodGet, "/protected", nil)
 		fw := &failingResponseWriter{}
 
-		handleProtected(fw, req)
+		handleProtected(fw, req, logger)
 
 		assert.Equal(t, http.StatusOK, fw.statusCode)
 		assert.Equal(t, "text/plain; charset=utf-8", fw.Header().Get("Content-Type"))
+		assert.Contains(t, logBuf.String(), "failed to write protected response")
 	})
 }

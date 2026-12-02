@@ -163,7 +163,7 @@ func buildEnv(t *testing.T, cfg *config.Config, mr *miniredis.Miniredis, advance
 	t.Cleanup(func() { assert.NoError(t, deps.Close()) })
 
 	return &testEnv{
-		router:  routes.RegisterRoutes(nil, deps),
+		router:  routes.RegisterRoutes(nil, deps.HTTPHandlers()),
 		mr:      mr,
 		advance: advance,
 	}

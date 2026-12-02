@@ -59,7 +59,7 @@ func NewAppWithLogger(logger *slog.Logger) (App, error) {
 		return nil, fmt.Errorf("building dependencies: %w", err)
 	}
 
-	srv := httpInfra.NewServer(cfg, deps, logger)
+	srv := httpInfra.NewServer(cfg, deps.HTTPHandlers(), logger)
 
 	return NewAppWithComponents(cfg, srv, deps, logger), nil
 }
