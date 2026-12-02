@@ -65,6 +65,13 @@ func TestPlaygroundEndpoints(t *testing.T) {
 				expectedTypeSubstr: "text/css",
 			},
 			{
+				name:               "runtime-config.css served",
+				path:               "/assets/css/runtime-config.css",
+				expectedStatus:     http.StatusOK,
+				expectedTypeSubstr: "text/css",
+				expectedBodySubstr: ".stepper",
+			},
+			{
 				name:               "telemetry.css served",
 				path:               "/assets/css/telemetry.css",
 				expectedStatus:     http.StatusOK,
@@ -109,6 +116,20 @@ func TestPlaygroundEndpoints(t *testing.T) {
 				expectedStatus:     http.StatusOK,
 				expectedTypeSubstr: "javascript",
 				expectedBodySubstr: "buildStreamRow",
+			},
+			{
+				name:               "runtime-config.js served",
+				path:               "/assets/js/runtime-config.js",
+				expectedStatus:     http.StatusOK,
+				expectedTypeSubstr: "javascript",
+				expectedBodySubstr: "createRuntimeConfigController",
+			},
+			{
+				name:               "tooltips.js served",
+				path:               "/assets/js/tooltips.js",
+				expectedStatus:     http.StatusOK,
+				expectedTypeSubstr: "javascript",
+				expectedBodySubstr: "initTooltips",
 			},
 			{
 				name:           "missing asset returns 404",

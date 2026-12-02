@@ -22,6 +22,7 @@ func RegisterRoutes(router *chi.Mux, deps *di.Dependencies) *chi.Mux {
 		router.Get("/", deps.PlaygroundHandler.Handle)
 		router.Get("/playground", deps.PlaygroundHandler.Handle)
 		router.Get("/playground/config", deps.PlaygroundHandler.Handle)
+		router.Put("/playground/config", deps.PlaygroundHandler.Handle)
 		router.Get("/assets/*", deps.PlaygroundHandler.Handle)
 	}
 

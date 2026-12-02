@@ -1,4 +1,4 @@
-import { createAPIKey, fetchHealth, fetchProtected, fetchRuntimeConfig } from "./api.js";
+import { createAPIKey, fetchHealth, fetchProtected, fetchRuntimeConfig, updateRuntimeConfig } from "./api.js";
 import { buildEmptyState, buildStreamRow, copyWithFeedback, queryElements, setClampedText } from "./dom.js";
 import {
   buildCurlCommand,
@@ -15,7 +15,9 @@ import {
   summarizeStream
 } from "./logic.js";
 import { createPlaygroundState } from "./state.js";
+import { createRuntimeConfigController } from "./runtime-config.js";
 import { createThermometerController } from "./thermometer.js";
+import { initTooltips } from "./tooltips.js";
 
 const el = queryElements();
 const state = createPlaygroundState();
@@ -66,24 +68,34 @@ async function checkHealth() {
   }
 }
 
+function renderRuntimeConfig(cfg) {
+  state.tokenLimitingEnabled = Boolean(cfg.enable_token_limiting);
+  state.ipMaxConfigured = Number(cfg.rate_by_ip_max_requests) || 0;
+
+  el.cfgStorage.textContent = cfg.storage_type || "—";
+  el.cfgAlgorithm.textContent = cfg.rate_limit_algorithm || "—";
+  el.cfgFailPolicy.textContent = cfg.fail_open ? "fail-open (allow)" : "fail-closed (503)";
+  el.cfgFailPolicy.style.color = cfg.fail_open ? "var(--warn)" : "var(--ok)";
+  el.cfgIpLimit.textContent = `${cfg.rate_by_ip_max_requests} req / ${cfg.rate_by_ip_time_window}s · block ${cfg.rate_by_ip_blocked_duration}s`;
+  el.cfgTokenLimiting.textContent = cfg.enable_token_limiting
+    ? `enabled (TTL ${cfg.default_token_ttl}s)`
+    : "disabled (IP only)";
+
+  syncPolicyAndCurl();
+}
+
+const runtimeConfig = createRuntimeConfigController(el, {
+  saveConfig: updateRuntimeConfig,
+  onApplied: renderRuntimeConfig
+});
+
 async function loadRuntimeConfig() {
   try {
     const cfg = await fetchRuntimeConfig();
     if (!cfg) return;
 
-    state.tokenLimitingEnabled = Boolean(cfg.enable_token_limiting);
-    state.ipMaxConfigured = Number(cfg.rate_by_ip_max_requests) || 0;
-
-    el.cfgStorage.textContent = cfg.storage_type || "—";
-    el.cfgAlgorithm.textContent = cfg.rate_limit_algorithm || "—";
-    el.cfgFailPolicy.textContent = cfg.fail_open ? "fail-open (allow)" : "fail-closed (503)";
-    el.cfgFailPolicy.style.color = cfg.fail_open ? "var(--warn)" : "var(--ok)";
-    el.cfgIpLimit.textContent = `${cfg.rate_by_ip_max_requests} req / ${cfg.rate_by_ip_time_window}s · block ${cfg.rate_by_ip_blocked_duration}s`;
-    el.cfgTokenLimiting.textContent = cfg.enable_token_limiting
-      ? `enabled (TTL ${cfg.default_token_ttl}s)`
-      : "disabled (IP only)";
-
-    syncPolicyAndCurl();
+    renderRuntimeConfig(cfg);
+    runtimeConfig.load(cfg);
   } catch {
     // Keep default placeholders when config fetch fails.
   }
@@ -418,6 +430,7 @@ function bindEvents() {
 }
 
 bindEvents();
+initTooltips(document, window);
 syncTokenMeta();
 syncPolicyAndCurl();
 checkHealth();

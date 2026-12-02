@@ -51,7 +51,7 @@ func TestPlaygroundHandler_Handle(t *testing.T) {
 		h := NewPlaygroundHandler(PlaygroundConfig{}, nil)
 
 		const expectedCacheControl = "no-store, no-cache, must-revalidate"
-		require.Len(t, allowedPlaygroundAssets, 12)
+		require.Len(t, allowedPlaygroundAssets, 15)
 
 		for routePath, assetName := range allowedPlaygroundAssets {
 			t.Run("allowlisted "+routePath, func(t *testing.T) {
