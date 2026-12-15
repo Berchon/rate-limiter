@@ -10,6 +10,8 @@ import {
   computeTimerHop,
   escapePosixSingleQuoted,
   isTokenExpired,
+  parseOptionalNumber,
+  readRateLimitHeaders,
   resolveActiveBucketKey,
   resolveEffectiveBucket,
   resolvePolicyBanner,
@@ -221,4 +223,35 @@ test("resolveEffectiveBucket and computeQuotaUsage guard missing/whitespace head
 
   assert.equal(computeQuotaUsage("", "0").valid, false);
   assert.equal(computeQuotaUsage("5", "   ").valid, false);
+});
+
+test("parseOptionalNumber and readRateLimitHeaders handle missing, blank, and valid values", () => {
+  assert.ok(Number.isNaN(parseOptionalNumber(null)));
+  assert.ok(Number.isNaN(parseOptionalNumber(undefined)));
+  assert.ok(Number.isNaN(parseOptionalNumber("")));
+  assert.ok(Number.isNaN(parseOptionalNumber("   ")));
+  assert.ok(Number.isNaN(parseOptionalNumber("abc")));
+  assert.equal(parseOptionalNumber("0"), 0);
+  assert.equal(parseOptionalNumber("42"), 42);
+  assert.equal(parseOptionalNumber(7), 7);
+
+  const headers = new Headers({
+    "X-RateLimit-Limit": "10",
+    "X-RateLimit-Remaining": "4",
+    "X-RateLimit-Reset": "12",
+    "Retry-After": "30"
+  });
+  assert.deepEqual(readRateLimitHeaders(headers), {
+    limit: "10",
+    remaining: "4",
+    reset: "12",
+    retryAfter: "30"
+  });
+
+  assert.deepEqual(readRateLimitHeaders(new Headers()), {
+    limit: null,
+    remaining: null,
+    reset: null,
+    retryAfter: null
+  });
 });

@@ -1,3 +1,5 @@
+import { parseOptionalNumber } from "./logic.js";
+
 export const MAX_RUNTIME_SECONDS = 365 * 24 * 60 * 60;
 export const MAX_RUNTIME_REQUESTS = 1000000;
 
@@ -37,18 +39,13 @@ const NUMERIC_BOUNDS = {
 };
 
 const BOOLEAN_FIELDS = ["enable_token_limiting", "fail_open"];
-
-function parseStrictInteger(raw) {
-  if (raw === null || raw === undefined) return NaN;
-  if (typeof raw === "string" && raw.trim() === "") return NaN;
-  return Number(raw);
-}
+const NUMERIC_INPUT_FIELDS = Object.keys(NUMERIC_BOUNDS);
 
 export function validateRuntimeValues(values) {
   const errors = [];
 
   for (const [field, max] of Object.entries(NUMERIC_BOUNDS)) {
-    const n = parseStrictInteger(values[field]);
+    const n = parseOptionalNumber(values[field]);
     if (!Number.isInteger(n) || n < 1 || n > max) {
       errors.push({ field, message: `${FIELD_LABELS[field]} must be a whole number between 1 and ${max}.` });
     }
@@ -109,8 +106,6 @@ export function clampStep(step) {
   if (!Number.isFinite(n) || n < 0) return 0;
   return Math.min(RUNTIME_STEPS.length - 1, n);
 }
-
-const NUMERIC_INPUT_FIELDS = ["rate_by_ip_time_window", "rate_by_ip_max_requests", "rate_by_ip_blocked_duration", "default_token_ttl"];
 
 export function createRuntimeConfigController(el, deps) {
   const lastStep = RUNTIME_STEPS.length - 1;

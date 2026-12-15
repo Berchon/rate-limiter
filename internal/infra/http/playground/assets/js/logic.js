@@ -33,7 +33,7 @@ export function buildCurlCommand({ origin, toggleOn, token }) {
 }
 
 export function resolvePolicyBanner({ toggleOn, token, tokenLimitingEnabled, isKnownExpired }) {
-  const trimmed = String(token || "").trim();
+  const trimmed = sanitizeTokenInput(token);
 
   if (toggleOn && trimmed === "") {
     return {
@@ -75,7 +75,7 @@ export function resolvePolicyBanner({ toggleOn, token, tokenLimitingEnabled, isK
 }
 
 export function resolveTokenMeta({ token, knownToken, nowMs }) {
-  const trimmed = String(token || "").trim();
+  const trimmed = sanitizeTokenInput(token);
 
   if (trimmed === "") {
     return {
@@ -148,10 +148,19 @@ export function resolveStreamMode({ toggleOn, token, bucket }) {
   return "TOKEN";
 }
 
-function parseOptionalNumber(raw) {
+export function parseOptionalNumber(raw) {
   if (raw === null || raw === undefined) return NaN;
   if (typeof raw === "string" && raw.trim() === "") return NaN;
   return Number(raw);
+}
+
+export function readRateLimitHeaders(headers) {
+  return {
+    limit: headers.get("X-RateLimit-Limit"),
+    remaining: headers.get("X-RateLimit-Remaining"),
+    reset: headers.get("X-RateLimit-Reset"),
+    retryAfter: headers.get("Retry-After")
+  };
 }
 
 export function computeQuotaUsage(limitHeader, remainingHeader) {

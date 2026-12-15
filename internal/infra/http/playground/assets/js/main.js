@@ -6,6 +6,8 @@ import {
   classifyHttpStatus,
   computeTimerHop,
   isTokenExpired,
+  parseOptionalNumber,
+  readRateLimitHeaders,
   resolveActiveBucketKey,
   resolveEffectiveBucket,
   resolvePolicyBanner,
@@ -39,10 +41,11 @@ function activeBucket() {
 }
 
 function expectedLimitForActiveBucket() {
-  const token = currentToken();
-  const known = state.knownTokens.get(token);
-  if (el.toggleApiKey.checked && token !== "" && state.tokenLimitingEnabled && known && !isTokenExpired(known, Date.now())) {
-    return known.maxRequests;
+  if (activeBucket().startsWith("token:")) {
+    const known = state.knownTokens.get(currentToken());
+    if (known) {
+      return known.maxRequests;
+    }
   }
   return state.ipMaxConfigured;
 }
@@ -229,12 +232,10 @@ async function handleToggleApiKeyChange() {
 }
 
 function recordStreamEntry(entry) {
-  const mode = entry.mode ?? (el.toggleApiKey.checked && currentToken() !== "" ? "TOKEN" : "IP");
   const time = new Date().toLocaleTimeString([], { hour12: false });
 
   state.entries.unshift({
     ...entry,
-    mode,
     time,
     bucket: classifyHttpStatus(entry.status)
   });
@@ -277,7 +278,7 @@ function markServerTokenExpired(known) {
   syncPolicyAndCurl();
 }
 
-function recordProtectedSuccess(toggleOn, token, bucket, status, latencyMs, headers, bodyText) {
+function recordProtectedSuccess(toggleOn, token, bucket, status, latencyMs, headers, rlHeaders, bodyText) {
   thermometer.recordSnapshot(bucket, status, latencyMs, headers);
   recordStreamEntry({
     mode: resolveStreamMode({
@@ -287,20 +288,17 @@ function recordProtectedSuccess(toggleOn, token, bucket, status, latencyMs, head
     }),
     status,
     latencyMs,
-    limit: headers.get("X-RateLimit-Limit"),
-    remaining: headers.get("X-RateLimit-Remaining"),
-    reset: headers.get("X-RateLimit-Reset"),
-    retryAfter: headers.get("Retry-After"),
+    ...rlHeaders,
     bodyText
   });
 }
 
-function recordProtectedError(toggleOn, token, err) {
+function recordProtectedError(toggleOn, token, bucketKey, err) {
   recordStreamEntry({
     mode: resolveStreamMode({
       toggleOn,
       token,
-      bucket: toggleOn && token !== "" ? `token:${token}` : "ip"
+      bucket: bucketKey
     }),
     status: 0,
     latencyMs: 0,
@@ -321,22 +319,21 @@ async function sendProtectedRequest() {
   try {
     const { status, latencyMs, headers, bodyText } = await fetchProtected(attachedToken);
     const known = state.knownTokens.get(token);
-    const rawLimit = headers.get("X-RateLimit-Limit");
-    const limitHeader = rawLimit !== null && rawLimit.trim() !== "" ? Number(rawLimit) : NaN;
+    const rlHeaders = readRateLimitHeaders(headers);
     const resolved = resolveEffectiveBucket({
       bucketKey,
       knownToken: known,
       ipMaxConfigured: state.ipMaxConfigured,
-      limitHeader
+      limitHeader: parseOptionalNumber(rlHeaders.limit)
     });
 
     if (resolved.expiredOnServer && known) {
       markServerTokenExpired(known);
     }
 
-    recordProtectedSuccess(toggleOn, token, resolved.bucket, status, latencyMs, headers, bodyText);
+    recordProtectedSuccess(toggleOn, token, resolved.bucket, status, latencyMs, headers, rlHeaders, bodyText);
   } catch (err) {
-    recordProtectedError(toggleOn, token, err);
+    recordProtectedError(toggleOn, token, bucketKey, err);
   }
 }
 

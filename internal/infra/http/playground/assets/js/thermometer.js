@@ -1,4 +1,4 @@
-import { computeQuotaUsage } from "./logic.js";
+import { computeQuotaUsage, parseOptionalNumber, readRateLimitHeaders } from "./logic.js";
 
 export function createThermometerController(
   el,
@@ -46,8 +46,7 @@ export function createThermometerController(
   }
 
   function formatPositiveSeconds(raw) {
-    if (raw === null || raw === undefined || String(raw).trim() === "") return "—";
-    const num = Number(raw);
+    const num = parseOptionalNumber(raw);
     return Number.isFinite(num) && num > 0 ? `${num}s` : "—";
   }
 
@@ -148,14 +147,13 @@ export function createThermometerController(
   }
 
   function recordSnapshot(bucketKey, status, latencyMs, headers) {
-    const limit = headers.get("X-RateLimit-Limit");
-    const remaining = headers.get("X-RateLimit-Remaining");
-    const reset = headers.get("X-RateLimit-Reset");
-    const retryAfter = headers.get("Retry-After");
+    const { limit, remaining, reset, retryAfter } = readRateLimitHeaders(headers);
 
     const usage = computeQuotaUsage(limit, remaining);
-    const isBlocked = status === 429 && retryAfter !== null && Number(retryAfter) > 0;
-    const countdownSec = isBlocked ? Number(retryAfter) : reset !== null ? Number(reset) : 0;
+    const retryAfterNum = parseOptionalNumber(retryAfter);
+    const resetNum = parseOptionalNumber(reset);
+    const isBlocked = status === 429 && Number.isFinite(retryAfterNum) && retryAfterNum > 0;
+    const countdownSec = isBlocked ? retryAfterNum : Number.isFinite(resetNum) ? resetNum : 0;
     const totalMs = Number.isFinite(countdownSec) && countdownSec > 0 ? countdownSec * 1000 : 0;
     const deadline = totalMs > 0 ? clock.now() + totalMs : 0;
 
