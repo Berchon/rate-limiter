@@ -12,8 +12,6 @@ import (
 	"github.com/Berchon/rate-limiter/internal/business/service"
 )
 
-const tokenKeyPrefix = "token"
-
 var (
 	_ service.LimiterStore      = (*InMemoryStore)(nil)
 	_ service.AlgorithmSwitcher = (*InMemoryStore)(nil)
@@ -83,7 +81,7 @@ func (s *InMemoryStore) SaveTokenConfig(ctx context.Context, cfg *entity.TokenCo
 
 	stored := *cfg
 	stored.Token = rawToken
-	s.tokenConfigs[tokenConfigKey(rawToken)] = tokenConfigEntry{
+	s.tokenConfigs[entity.TokenKey(rawToken).String()] = tokenConfigEntry{
 		cfg:       stored,
 		expiresAt: s.currentTime().Add(secondsToDuration(cfg.TokenTTLSeconds)),
 	}
@@ -104,7 +102,7 @@ func (s *InMemoryStore) GetConfigByToken(ctx context.Context, token string) (*en
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	return s.activeTokenConfigLocked(tokenConfigKey(rawToken), s.currentTime()), nil
+	return s.activeTokenConfigLocked(entity.TokenKey(rawToken).String(), s.currentTime()), nil
 }
 
 // AddRequest atomically evaluates block state, increments the request counter within the window,
@@ -285,8 +283,4 @@ func validateContextAndKey(ctx context.Context, key entity.LimiterKey) error {
 		return err
 	}
 	return key.Validate()
-}
-
-func tokenConfigKey(rawToken string) string {
-	return entity.NewLimiterKey(tokenKeyPrefix, rawToken).String()
 }

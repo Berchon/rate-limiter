@@ -261,7 +261,7 @@ func TestDecodeCreateAPIKeyRequest(t *testing.T) {
 			}
 			rec := httptest.NewRecorder()
 
-			got, err := decodeCreateAPIKeyRequest(rec, req)
+			got, err := decodeStrictJSON[CreateAPIKeyRequest](rec, req, maxAPIKeyRequestBodyBytes)
 			if tc.wantErr {
 				require.Error(t, err)
 				if tc.wantMaxByte {

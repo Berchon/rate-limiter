@@ -30,11 +30,7 @@ func (s *fixedWindowStrategy) record(key string, now time.Time, maxRequests, tim
 	entry.count++
 	s.counters[key] = entry
 
-	remaining := entry.expiresAt.Sub(now)
-	if remaining > window {
-		remaining = window
-	}
-	resetSec := int64(durationToSeconds(remaining))
+	resetSec := clampedResetSeconds(entry.expiresAt, now, window)
 	if entry.count > maxRequests {
 		return false, 0, resetSec
 	}

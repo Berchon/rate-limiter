@@ -42,7 +42,7 @@ type CreateAPIKeyHandler interface {
 
 type createAPIKeyHandler struct {
 	creator  TokenCreator
-	response *ResponseHandler
+	response *responseHandler
 	logger   *slog.Logger
 }
 
@@ -54,37 +54,32 @@ func NewCreateAPIKeyHandler(creator TokenCreator, logger *slog.Logger) CreateAPI
 
 	return &createAPIKeyHandler{
 		creator:  creator,
-		response: NewResponseHandler(logger),
+		response: newResponseHandler(logger),
 		logger:   logger,
 	}
 }
 
 // Handle processes POST /api-key requests, validating rate-limit parameters and returning the generated token.
 func (h *createAPIKeyHandler) Handle(w http.ResponseWriter, r *http.Request) {
-	req, err := decodeCreateAPIKeyRequest(w, r)
+	req, err := decodeStrictJSON[CreateAPIKeyRequest](w, r, maxAPIKeyRequestBodyBytes)
 	if err != nil {
-		var maxBytesErr *http.MaxBytesError
-		if errors.As(err, &maxBytesErr) {
-			h.writeError(w, r, "request body too large", http.StatusRequestEntityTooLarge)
-			return
-		}
-		h.writeError(w, r, "invalid request body", http.StatusBadRequest)
+		h.response.writeDecodeError(w, r, err)
 		return
 	}
 
 	if err := validateCreateAPIKeyRequest(req); err != nil {
-		h.writeError(w, r, "invalid parameters", http.StatusBadRequest)
+		h.response.writeError(w, r, "invalid parameters", http.StatusBadRequest)
 		return
 	}
 
 	tokenCfg, err := h.createToken(r.Context(), req)
 	if err != nil {
 		h.logger.ErrorContext(r.Context(), "failed to create api token", "error", err)
-		h.writeError(w, r, "failed to create token", http.StatusInternalServerError)
+		h.response.writeError(w, r, "failed to create token", http.StatusInternalServerError)
 		return
 	}
 
-	h.response.RequestResponse(w, r, toCreateAPIKeyResponse(tokenCfg), http.StatusCreated)
+	h.response.writeJSON(w, r, toCreateAPIKeyResponse(tokenCfg), http.StatusCreated)
 }
 
 func (h *createAPIKeyHandler) createToken(ctx context.Context, req CreateAPIKeyRequest) (*entity.TokenConfig, error) {
@@ -100,14 +95,6 @@ func (h *createAPIKeyHandler) createToken(ctx context.Context, req CreateAPIKeyR
 		return nil, errors.New("rate limiter returned nil token config")
 	}
 	return tokenCfg, nil
-}
-
-func (h *createAPIKeyHandler) writeError(w http.ResponseWriter, r *http.Request, message string, statusCode int) {
-	h.response.RequestResponse(w, r, errorResponse{Error: message}, statusCode)
-}
-
-func decodeCreateAPIKeyRequest(w http.ResponseWriter, r *http.Request) (CreateAPIKeyRequest, error) {
-	return decodeStrictJSON[CreateAPIKeyRequest](w, r, maxAPIKeyRequestBodyBytes)
 }
 
 func validateCreateAPIKeyRequest(req CreateAPIKeyRequest) error {

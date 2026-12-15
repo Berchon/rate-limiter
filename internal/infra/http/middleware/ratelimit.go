@@ -5,7 +5,7 @@ import (
 	"context"
 	"log/slog"
 	"net"
-	stdhttp "net/http"
+	"net/http"
 	"strconv"
 	"strings"
 	"time"
@@ -22,7 +22,7 @@ type RequestLimiter interface {
 
 // RateLimitMiddleware defines the contract for the HTTP rate-limiting middleware.
 type RateLimitMiddleware interface {
-	Handle(next stdhttp.Handler) stdhttp.Handler
+	Handle(next http.Handler) http.Handler
 }
 
 type rateLimitMiddleware struct {
@@ -54,8 +54,8 @@ func NewRateLimitMiddlewareWithPolicy(limiter RequestLimiter, failOpen func() bo
 }
 
 // Handle enforces rate limiting on incoming HTTP requests and emits standard rate-limit headers.
-func (m *rateLimitMiddleware) Handle(next stdhttp.Handler) stdhttp.Handler {
-	return stdhttp.HandlerFunc(func(w stdhttp.ResponseWriter, r *stdhttp.Request) {
+func (m *rateLimitMiddleware) Handle(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ip := extractClientIP(r)
 		token := r.Header.Get(apiKeyHeader)
 		hasToken := entity.NormalizeTokenID(token) != ""
@@ -83,8 +83,8 @@ func (m *rateLimitMiddleware) Handle(next stdhttp.Handler) stdhttp.Handler {
 }
 
 func (m *rateLimitMiddleware) handleRateLimitExceeded(
-	w stdhttp.ResponseWriter,
-	r *stdhttp.Request,
+	w http.ResponseWriter,
+	r *http.Request,
 	ip string,
 	hasToken bool,
 	decision *entity.RateLimitDecision,
@@ -99,13 +99,13 @@ func (m *rateLimitMiddleware) handleRateLimitExceeded(
 		"reason", decision.Reason,
 		"retry_after_sec", decision.RetryAfterSeconds,
 	)
-	WriteRateLimitExceeded(w)
+	writeRateLimitExceeded(w)
 }
 
 func (m *rateLimitMiddleware) handleEvaluationFailure(
-	w stdhttp.ResponseWriter,
-	r *stdhttp.Request,
-	next stdhttp.Handler,
+	w http.ResponseWriter,
+	r *http.Request,
+	next http.Handler,
 	ip string,
 	hasToken bool,
 	reason string,
@@ -127,17 +127,17 @@ func (m *rateLimitMiddleware) handleEvaluationFailure(
 	}
 
 	m.logger.ErrorContext(r.Context(), reason, attrs...)
-	WriteServiceUnavailable(w)
+	writeServiceUnavailable(w)
 }
 
-func setRateLimitHeaders(w stdhttp.ResponseWriter, decision *entity.RateLimitDecision) {
+func setRateLimitHeaders(w http.ResponseWriter, decision *entity.RateLimitDecision) {
 	w.Header().Set("X-RateLimit-Limit", strconv.Itoa(decision.Limit))
 	w.Header().Set("X-RateLimit-Remaining", strconv.Itoa(decision.Remaining))
 	w.Header().Set("X-RateLimit-Reset", strconv.FormatInt(decision.ResetSeconds, 10))
 }
 
 // extractClientIP resolves and canonicalizes the client IP address from X-Forwarded-For or falls back to RemoteAddr.
-func extractClientIP(r *stdhttp.Request) string {
+func extractClientIP(r *http.Request) string {
 	xff := r.Header.Get("X-Forwarded-For")
 	if xff != "" {
 		parts := strings.Split(xff, ",")

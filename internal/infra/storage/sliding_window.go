@@ -71,9 +71,5 @@ func pruneExpiredTimestamps(entries []time.Time, windowStart time.Time) []time.T
 }
 
 func slidingResetSeconds(oldest, now time.Time, window time.Duration) int64 {
-	remaining := oldest.Add(window).Sub(now)
-	if remaining > window {
-		remaining = window
-	}
-	return int64(durationToSeconds(remaining))
+	return clampedResetSeconds(oldest.Add(window), now, window)
 }

@@ -419,7 +419,7 @@ func TestAllowRequest(t *testing.T) {
 					return tokenCfg, nil
 				},
 				isBlockedFn: func(_ context.Context, key entity.LimiterKey) (service.BlockStatus, error) {
-					if key.Prefix == keyPrefixIP {
+					if key.Prefix == entity.KeyPrefixIP {
 						return service.BlockStatus{Blocked: true, RemainingSeconds: 120}, nil
 					}
 					return service.BlockStatus{}, nil
@@ -1017,7 +1017,7 @@ func TestRateLimiterUseCase_resolvePolicy(t *testing.T) {
 
 		policy, err := uc.resolvePolicy(context.Background(), "10.0.0.1", " token:valid-tok ")
 		require.NoError(t, err)
-		assert.Equal(t, *entity.NewLimiterKey(keyPrefixToken, "valid-tok"), policy.key)
+		assert.Equal(t, *entity.NewLimiterKey(entity.KeyPrefixToken, "valid-tok"), policy.key)
 		assert.Equal(t, tokenCfg.MaxRequests, policy.maxRequests)
 		assert.Equal(t, tokenCfg.TimeWindowSeconds, policy.timeWindowSec)
 		assert.Equal(t, tokenCfg.BlockedDurationSeconds, policy.blockedDurationSec)
@@ -1038,7 +1038,7 @@ func TestRateLimiterUseCase_resolvePolicy(t *testing.T) {
 
 		policy, err := uc.resolvePolicy(context.Background(), "  10.0.0.2  ", "missing-secret-tok")
 		require.NoError(t, err)
-		assert.Equal(t, *entity.NewLimiterKey(keyPrefixIP, "10.0.0.2"), policy.key)
+		assert.Equal(t, *entity.NewLimiterKey(entity.KeyPrefixIP, "10.0.0.2"), policy.key)
 		assert.Equal(t, 10, policy.maxRequests)
 		assert.Contains(t, logBuf.String(), "falling back to ip policy")
 		assert.NotContains(t, logBuf.String(), "missing-secret-tok")
@@ -1060,7 +1060,7 @@ func TestRateLimiterUseCase_resolvePolicy(t *testing.T) {
 
 		policy, err := uc.resolvePolicy(context.Background(), "10.0.0.3", "valid-tok")
 		require.NoError(t, err)
-		assert.Equal(t, *entity.NewLimiterKey(keyPrefixIP, "10.0.0.3"), policy.key)
+		assert.Equal(t, *entity.NewLimiterKey(entity.KeyPrefixIP, "10.0.0.3"), policy.key)
 	})
 
 	t.Run("wraps store error from GetConfigByToken", func(t *testing.T) {
@@ -1084,7 +1084,7 @@ func TestRateLimiterUseCase_checkBlocked(t *testing.T) {
 	storeErr := errors.New("redis timeout")
 	secretToken := "blocked-secret-token"
 	policy := resolvedPolicy{
-		key:                *entity.NewLimiterKey(keyPrefixToken, secretToken),
+		key:                *entity.NewLimiterKey(entity.KeyPrefixToken, secretToken),
 		maxRequests:        25,
 		blockedDurationSec: 60,
 	}
@@ -1170,7 +1170,7 @@ func TestRateLimiterUseCase_buildAllowedDecision(t *testing.T) {
 	secretToken := "secret-allowed-token-999"
 	uc := &rateLimiterUseCase{logger: logger}
 	policy := resolvedPolicy{
-		key:         *entity.NewLimiterKey(keyPrefixToken, secretToken),
+		key:         *entity.NewLimiterKey(entity.KeyPrefixToken, secretToken),
 		maxRequests: 25,
 	}
 
@@ -1196,7 +1196,7 @@ func TestRateLimiterUseCase_buildAllowedDecision(t *testing.T) {
 func TestRateLimiterUseCase_buildRejectedDecision(t *testing.T) {
 	secretToken := "secret-rejected-token-999"
 	policy := resolvedPolicy{
-		key:                *entity.NewLimiterKey(keyPrefixToken, secretToken),
+		key:                *entity.NewLimiterKey(entity.KeyPrefixToken, secretToken),
 		maxRequests:        15,
 		blockedDurationSec: 90,
 	}
@@ -1250,7 +1250,7 @@ func TestRateLimiterUseCase_buildRejectedDecision(t *testing.T) {
 
 func TestRateLimiterUseCase_ensureBlocked(t *testing.T) {
 	blockErr := errors.New("store unavailable")
-	key := *entity.NewLimiterKey(keyPrefixIP, "192.0.2.60")
+	key := *entity.NewLimiterKey(entity.KeyPrefixIP, "192.0.2.60")
 
 	tests := []struct {
 		name            string

@@ -3,6 +3,7 @@ package handler
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -71,17 +72,54 @@ func TestGetPingHandler_Handle(t *testing.T) {
 	}
 }
 
-func TestResponseHandler_RequestResponse_EncodeError(t *testing.T) {
+func TestResponseHandler_WriteJSON_EncodeError(t *testing.T) {
 	var logBuf bytes.Buffer
 	logger := slog.New(slog.NewTextHandler(&logBuf, nil))
-	rh := NewResponseHandler(logger)
+	rh := newResponseHandler(logger)
 
 	req := httptest.NewRequest(http.MethodGet, "/test", nil)
 	rec := httptest.NewRecorder()
 
 	// Functions cannot be JSON-encoded, triggering the encode error path.
-	rh.RequestResponse(rec, req, func() {}, http.StatusOK)
+	rh.writeJSON(rec, req, func() {}, http.StatusOK)
 
 	assert.Equal(t, http.StatusOK, rec.Code)
 	assert.Contains(t, logBuf.String(), "failed to encode json response")
+}
+
+func TestResponseHandler_WriteDecodeError(t *testing.T) {
+	tests := []struct {
+		name       string
+		err        error
+		wantStatus int
+		wantError  string
+	}{
+		{
+			name:       "max bytes error returns 413",
+			err:        &http.MaxBytesError{Limit: 1024},
+			wantStatus: http.StatusRequestEntityTooLarge,
+			wantError:  "request body too large",
+		},
+		{
+			name:       "generic decode error returns 400",
+			err:        errors.New("unexpected EOF"),
+			wantStatus: http.StatusBadRequest,
+			wantError:  "invalid request body",
+		},
+	}
+
+	rh := newResponseHandler(newDiscardLogger())
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "/test", nil)
+			rec := httptest.NewRecorder()
+
+			rh.writeDecodeError(rec, req, tc.err)
+
+			assert.Equal(t, tc.wantStatus, rec.Code)
+			var payload errorResponse
+			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &payload))
+			assert.Equal(t, tc.wantError, payload.Error)
+		})
+	}
 }

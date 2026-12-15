@@ -15,10 +15,7 @@ import (
 	goredis "github.com/redis/go-redis/v9"
 )
 
-const (
-	tokenKeyPrefix   = "token"
-	blockedKeySuffix = ":blocked"
-)
+const blockedKeySuffix = ":blocked"
 
 var (
 	_ service.LimiterStore      = (*Store)(nil)
@@ -73,7 +70,7 @@ func (r *Store) SaveTokenConfig(ctx context.Context, cfg *entity.TokenConfig) er
 	}
 
 	ttl := time.Duration(cfg.TokenTTLSeconds) * time.Second
-	if err := r.client.Set(ctx, tokenConfigKey(rawToken), data, ttl).Err(); err != nil {
+	if err := r.client.Set(ctx, entity.TokenKey(rawToken).String(), data, ttl).Err(); err != nil {
 		return fmt.Errorf("saving token config: %w", err)
 	}
 	return nil
@@ -90,7 +87,7 @@ func (r *Store) GetConfigByToken(ctx context.Context, token string) (*entity.Tok
 		return nil, nil
 	}
 
-	data, err := r.client.Get(ctx, tokenConfigKey(rawToken)).Result()
+	data, err := r.client.Get(ctx, entity.TokenKey(rawToken).String()).Result()
 	if errors.Is(err, goredis.Nil) {
 		return nil, nil
 	}
@@ -247,10 +244,6 @@ func parseAddRequestResult(key entity.LimiterKey, res []int64) (service.AddReque
 		ResetSeconds:      res[2],
 		RetryAfterSeconds: int(res[3]),
 	}, nil
-}
-
-func tokenConfigKey(rawToken string) string {
-	return entity.NewLimiterKey(tokenKeyPrefix, rawToken).String()
 }
 
 func blockedKey(key entity.LimiterKey) string {

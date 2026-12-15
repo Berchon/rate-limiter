@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-const tokenKeyPrefix = "token:"
+const tokenKeyPrefix = KeyPrefixToken + ":"
 
 // NormalizeTokenID returns the canonical token identifier by trimming surrounding
 // whitespace and stripping any leading "token:" prefixes idempotently.

@@ -10,13 +10,11 @@ const (
 	serviceUnavailableMessage = "service temporarily unavailable"
 )
 
-// WriteRateLimitExceeded sends an HTTP 429 Too Many Requests response with the standard JSON error body.
-func WriteRateLimitExceeded(w http.ResponseWriter) {
+func writeRateLimitExceeded(w http.ResponseWriter) {
 	writeJSONError(w, http.StatusTooManyRequests, rateLimitExceededMessage)
 }
 
-// WriteServiceUnavailable sends an HTTP 503 Service Unavailable response with a JSON error body.
-func WriteServiceUnavailable(w http.ResponseWriter) {
+func writeServiceUnavailable(w http.ResponseWriter) {
 	writeJSONError(w, http.StatusServiceUnavailable, serviceUnavailableMessage)
 }
 

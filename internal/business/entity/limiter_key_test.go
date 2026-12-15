@@ -1,6 +1,7 @@
 package entity_test
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/Berchon/rate-limiter/internal/business/entity"
@@ -52,8 +53,21 @@ func TestNewLimiterKeyAndString(t *testing.T) {
 			assert.Equal(t, tc.prefix, key.Prefix)
 			assert.Equal(t, tc.value, key.Value)
 			assert.Equal(t, tc.expected, key.String())
+			assert.Equal(t, tc.expected, fmt.Sprint(*key))
 		})
 	}
+}
+
+func TestTokenKey(t *testing.T) {
+	t.Parallel()
+
+	var _ fmt.Stringer = entity.LimiterKey{}
+
+	key := entity.TokenKey("abc123")
+	assert.Equal(t, entity.KeyPrefixToken, key.Prefix)
+	assert.Equal(t, "abc123", key.Value)
+	assert.Equal(t, "token:abc123", key.String())
+	assert.Equal(t, "token:abc123", fmt.Sprint(key))
 }
 
 func TestLimiterKey_Validate(t *testing.T) {
