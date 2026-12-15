@@ -16,8 +16,6 @@ import (
 )
 
 const (
-	keyPrefixIP       = "ip"
-	keyPrefixToken    = "token"
 	tokenByteLength   = 16
 	reasonBlocked     = "blocked"
 	reasonLimitExceed = "rate limit exceeded"
@@ -210,13 +208,13 @@ func (uc *rateLimiterUseCase) resolveTokenPolicy(ctx context.Context, token stri
 	}
 
 	uc.logger.Debug("rate limit policy resolved",
-		"key_type", keyPrefixToken,
+		"key_type", entity.KeyPrefixToken,
 		"max_requests", cfg.MaxRequests,
 		"time_window_sec", cfg.TimeWindowSeconds,
 	)
 
 	return resolvedPolicy{
-		key:                *entity.NewLimiterKey(keyPrefixToken, token),
+		key:                entity.TokenKey(token),
 		maxRequests:        cfg.MaxRequests,
 		timeWindowSec:      cfg.TimeWindowSeconds,
 		blockedDurationSec: cfg.BlockedDurationSeconds,
@@ -227,14 +225,14 @@ func (uc *rateLimiterUseCase) ipPolicy(limits RateLimiterConfig, ip string) reso
 	canonicalIP := strings.TrimSpace(ip)
 
 	uc.logger.Debug("rate limit policy resolved",
-		"key_type", keyPrefixIP,
+		"key_type", entity.KeyPrefixIP,
 		"ip", canonicalIP,
 		"max_requests", limits.IPMaxRequests,
 		"time_window_sec", limits.IPTimeWindowSec,
 	)
 
 	return resolvedPolicy{
-		key:                *entity.NewLimiterKey(keyPrefixIP, canonicalIP),
+		key:                entity.LimiterKey{Prefix: entity.KeyPrefixIP, Value: canonicalIP},
 		maxRequests:        limits.IPMaxRequests,
 		timeWindowSec:      limits.IPTimeWindowSec,
 		blockedDurationSec: limits.IPBlockedDuration,

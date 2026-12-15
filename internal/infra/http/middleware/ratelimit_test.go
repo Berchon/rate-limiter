@@ -510,9 +510,9 @@ func (w *failingWriteResponseWriter) Write([]byte) (int, error) {
 }
 
 func TestWriteJSONErrorHelpers(t *testing.T) {
-	t.Run("WriteRateLimitExceeded writes 429 JSON error", func(t *testing.T) {
+	t.Run("writeRateLimitExceeded writes 429 JSON error", func(t *testing.T) {
 		rr := httptest.NewRecorder()
-		WriteRateLimitExceeded(rr)
+		writeRateLimitExceeded(rr)
 
 		assert.Equal(t, stdhttp.StatusTooManyRequests, rr.Code)
 		assert.Equal(t, "application/json", rr.Header().Get("Content-Type"))
@@ -521,9 +521,9 @@ func TestWriteJSONErrorHelpers(t *testing.T) {
 		assert.Equal(t, expectedExceededError, payload["error"])
 	})
 
-	t.Run("WriteServiceUnavailable writes 503 JSON error", func(t *testing.T) {
+	t.Run("writeServiceUnavailable writes 503 JSON error", func(t *testing.T) {
 		rr := httptest.NewRecorder()
-		WriteServiceUnavailable(rr)
+		writeServiceUnavailable(rr)
 
 		assert.Equal(t, stdhttp.StatusServiceUnavailable, rr.Code)
 		assert.Equal(t, "application/json", rr.Header().Get("Content-Type"))

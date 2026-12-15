@@ -2,6 +2,7 @@
 package config
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -95,7 +96,11 @@ func (c *Config) Validate() error {
 
 // LogValue implements slog.LogValuer to prevent leaking Redis credentials when logging Config.
 func (c Config) LogValue() slog.Value {
-	return slog.GroupValue(
+	return slog.GroupValue(c.logAttrs()...)
+}
+
+func (c Config) logAttrs() []slog.Attr {
+	return []slog.Attr{
 		slog.String("port", c.Port),
 		slog.String("storage_type", c.StorageType),
 		slog.String("rate_limit_algorithm", c.RateLimitAlgorithm),
@@ -110,7 +115,7 @@ func (c Config) LogValue() slog.Value {
 		slog.Duration("http_read_timeout", c.HTTPReadTimeout),
 		slog.Duration("http_write_timeout", c.HTTPWriteTimeout),
 		slog.Duration("http_idle_timeout", c.HTTPIdleTimeout),
-	)
+	}
 }
 
 // String returns a safe, credential-redacted summary of the configuration.
@@ -179,22 +184,7 @@ func (c *Config) normalize() {
 }
 
 func logLoadedConfig(logger *slog.Logger, cfg *Config) {
-	logger.Info("configuration loaded",
-		slog.String("port", cfg.Port),
-		slog.String("storage_type", cfg.StorageType),
-		slog.String("rate_limit_algorithm", cfg.RateLimitAlgorithm),
-		slog.String("redis_url", MaskRedisURL(cfg.RedisURL)),
-		slog.Int("rate_by_ip_time_window", cfg.RateByIPTimeWindow),
-		slog.Int("rate_by_ip_max_requests", cfg.RateByIPMaxRequests),
-		slog.Int("rate_by_ip_blocked_duration", cfg.RateByIPBlockedDuration),
-		slog.Bool("enable_token_limiting", cfg.EnableTokenLimiting),
-		slog.Int("default_token_ttl", cfg.DefaultTokenTTL),
-		slog.Bool("fail_open", cfg.FailOpen),
-		slog.Duration("http_read_header_timeout", cfg.HTTPReadHeaderTimeout),
-		slog.Duration("http_read_timeout", cfg.HTTPReadTimeout),
-		slog.Duration("http_write_timeout", cfg.HTTPWriteTimeout),
-		slog.Duration("http_idle_timeout", cfg.HTTPIdleTimeout),
-	)
+	logger.LogAttrs(context.Background(), slog.LevelInfo, "configuration loaded", cfg.logAttrs()...)
 }
 
 func validatePort(port string) error {

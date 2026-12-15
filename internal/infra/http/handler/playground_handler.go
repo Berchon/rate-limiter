@@ -49,7 +49,7 @@ type playgroundHandler struct {
 	assets   fs.FS
 	config   PlaygroundConfig
 	runtime  RuntimeSettingsService
-	response *ResponseHandler
+	response *responseHandler
 	logger   *slog.Logger
 }
 
@@ -85,7 +85,7 @@ func NewPlaygroundHandlerWithFS(assets fs.FS, cfg PlaygroundConfig, logger *slog
 	h := &playgroundHandler{
 		assets:   assets,
 		config:   cfg,
-		response: NewResponseHandler(logger),
+		response: newResponseHandler(logger),
 		logger:   logger,
 	}
 	for _, opt := range opts {

@@ -7,6 +7,13 @@ import (
 	"strings"
 )
 
+const (
+	// KeyPrefixIP is the canonical LimiterKey prefix for IP-based rate limiting.
+	KeyPrefixIP = "ip"
+	// KeyPrefixToken is the canonical LimiterKey prefix for token-based rate limiting.
+	KeyPrefixToken = "token"
+)
+
 // LimiterKey represents a unified identifier for rate limiting.
 // It can be based on an IP address or a token, e.g., "ip:192.168.0.1" or "token:abc123".
 type LimiterKey struct {
@@ -22,6 +29,14 @@ func NewLimiterKey(prefix, value string) *LimiterKey {
 	}
 }
 
+// TokenKey returns the canonical LimiterKey for a raw API token identifier.
+func TokenKey(rawToken string) LimiterKey {
+	return LimiterKey{
+		Prefix: KeyPrefixToken,
+		Value:  rawToken,
+	}
+}
+
 // Validate checks that both Prefix and Value contain non-whitespace characters.
 func (k LimiterKey) Validate() error {
 	if strings.TrimSpace(k.Prefix) == "" || strings.TrimSpace(k.Value) == "" {
@@ -31,6 +46,6 @@ func (k LimiterKey) Validate() error {
 }
 
 // String returns the canonical string representation of the key (e.g., "ip:192.168.0.1").
-func (k *LimiterKey) String() string {
+func (k LimiterKey) String() string {
 	return fmt.Sprintf("%s:%s", k.Prefix, k.Value)
 }
