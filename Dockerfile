@@ -1,5 +1,5 @@
-# Stage 1: Build static Go binary
-FROM --platform=$BUILDPLATFORM golang:1.26.4-alpine AS builder
+# Stage 1: Build static Go binary (mirroring Docker Official Images to avoid Docker Hub rate limits)
+FROM --platform=$BUILDPLATFORM public.ecr.aws/docker/library/golang:1.26.4-alpine AS builder
 
 ARG TARGETOS=linux
 ARG TARGETARCH=amd64
@@ -16,7 +16,7 @@ COPY . .
 RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldflags="-s -w -X github.com/Berchon/rate-limiter/internal/infra/config.BuildVersion=${APP_VERSION}" -o /out/rate-limiter ./cmd/webapp
 
 # Stage 2: Minimal non-root runtime image
-FROM alpine:3.21
+FROM public.ecr.aws/docker/library/alpine:3.21
 
 RUN apk add --no-cache ca-certificates tzdata \
     && addgroup -S appgroup \
