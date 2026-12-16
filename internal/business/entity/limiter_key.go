@@ -3,7 +3,6 @@ package entity
 
 import (
 	"errors"
-	"fmt"
 	"strings"
 )
 
@@ -47,5 +46,5 @@ func (k LimiterKey) Validate() error {
 
 // String returns the canonical string representation of the key (e.g., "ip:192.168.0.1").
 func (k LimiterKey) String() string {
-	return fmt.Sprintf("%s:%s", k.Prefix, k.Value)
+	return k.Prefix + ":" + k.Value
 }

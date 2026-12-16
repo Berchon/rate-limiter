@@ -10,7 +10,7 @@ import (
 	"github.com/Berchon/rate-limiter/internal/business/entity"
 )
 
-const maxAPIKeyRequestBodyBytes = 1 << 20 // 1 MiB
+const maxAPIKeyRequestBodyBytes = 1 << 14 // 16 KiB
 
 // CreateAPIKeyRequest represents the HTTP payload for creating a rate-limited API token.
 type CreateAPIKeyRequest struct {
@@ -98,7 +98,10 @@ func (h *createAPIKeyHandler) createToken(ctx context.Context, req CreateAPIKeyR
 }
 
 func validateCreateAPIKeyRequest(req CreateAPIKeyRequest) error {
-	if req.TimeWindow <= 0 || req.MaxRequests <= 0 || req.BlockedDuration <= 0 || req.TokenTTL < 0 {
+	if req.TimeWindow <= 0 || req.TimeWindow > entity.MaxPolicySeconds ||
+		req.MaxRequests <= 0 || req.MaxRequests > entity.MaxPolicyRequests ||
+		req.BlockedDuration <= 0 || req.BlockedDuration > entity.MaxPolicySeconds ||
+		req.TokenTTL < 0 || req.TokenTTL > entity.MaxPolicySeconds {
 		return errors.New("invalid rate limit parameters")
 	}
 

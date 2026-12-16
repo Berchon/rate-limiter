@@ -7,7 +7,14 @@ import (
 	"time"
 )
 
-const tokenKeyPrefix = KeyPrefixToken + ":"
+const (
+	tokenKeyPrefix = KeyPrefixToken + ":"
+
+	// MaxPolicySeconds caps duration-like rate-limit policy fields (one year) so conversions to time.Duration cannot overflow.
+	MaxPolicySeconds = 365 * 24 * 60 * 60
+	// MaxPolicyRequests caps the per-window request limit accepted by HTTP and configuration boundaries.
+	MaxPolicyRequests = 1_000_000
+)
 
 // NormalizeTokenID returns the canonical token identifier by trimming surrounding
 // whitespace and stripping any leading "token:" prefixes idempotently.
@@ -27,11 +34,11 @@ func ValidateRateLimitPolicy(maxRequests, timeWindowSec, blockedDurationSec int)
 	if maxRequests <= 0 {
 		return fmt.Errorf("maxRequests must be positive, got %d", maxRequests)
 	}
-	if timeWindowSec <= 0 {
-		return fmt.Errorf("timeWindowSec must be positive, got %d", timeWindowSec)
+	if timeWindowSec <= 0 || timeWindowSec > MaxPolicySeconds {
+		return fmt.Errorf("timeWindowSec must be between 1 and %d, got %d", MaxPolicySeconds, timeWindowSec)
 	}
-	if blockedDurationSec < 0 {
-		return fmt.Errorf("blockedDuration cannot be negative, got %d", blockedDurationSec)
+	if blockedDurationSec < 0 || blockedDurationSec > MaxPolicySeconds {
+		return fmt.Errorf("blockedDuration must be between 0 and %d, got %d", MaxPolicySeconds, blockedDurationSec)
 	}
 	return nil
 }
@@ -41,8 +48,8 @@ func ValidateTokenPolicy(timeWindowSec, maxRequests, blockedDurationSec, tokenTT
 	if err := ValidateRateLimitPolicy(maxRequests, timeWindowSec, blockedDurationSec); err != nil {
 		return err
 	}
-	if tokenTTLSec <= 0 {
-		return fmt.Errorf("token TTL must be positive, got %d", tokenTTLSec)
+	if tokenTTLSec <= 0 || tokenTTLSec > MaxPolicySeconds {
+		return fmt.Errorf("token TTL must be between 1 and %d, got %d", MaxPolicySeconds, tokenTTLSec)
 	}
 	return nil
 }

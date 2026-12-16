@@ -26,6 +26,7 @@ func newResponseHandler(logger *slog.Logger) *responseHandler {
 
 func (h *responseHandler) writeJSON(w http.ResponseWriter, r *http.Request, body any, statusCode int) {
 	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(statusCode)
 
 	if err := json.NewEncoder(w).Encode(body); err != nil {

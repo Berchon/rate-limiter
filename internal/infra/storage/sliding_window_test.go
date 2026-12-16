@@ -202,7 +202,7 @@ func TestInMemoryStore_SlidingWindow_AddRequest(t *testing.T) {
 		sw, ok := store.strategy.(*slidingWindowStrategy)
 		require.True(t, ok)
 		store.mu.Lock()
-		logLen := len(sw.logs[key.String()])
+		logLen := len(sw.logs[key.String()].timestamps)
 		store.mu.Unlock()
 		assert.Equal(t, 1, logLen)
 	})

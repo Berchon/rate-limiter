@@ -26,19 +26,31 @@ type RateLimitMiddleware interface {
 }
 
 type rateLimitMiddleware struct {
-	limiter  RequestLimiter
-	failOpen func() bool
-	logger   *slog.Logger
+	limiter    RequestLimiter
+	failOpen   func() bool
+	trustProxy bool
+	logger     *slog.Logger
+}
+
+// Option customizes optional behavior of a RateLimitMiddleware.
+type Option func(*rateLimitMiddleware)
+
+// WithTrustProxy controls whether X-Forwarded-For is trusted when resolving the client IP.
+// When false, only RemoteAddr is used, preventing client-side IP spoofing on direct deployments.
+func WithTrustProxy(trust bool) Option {
+	return func(m *rateLimitMiddleware) {
+		m.trustProxy = trust
+	}
 }
 
 // NewRateLimitMiddleware creates a new RateLimitMiddleware with the given limiter, fixed fail-open policy, and logger.
-func NewRateLimitMiddleware(limiter RequestLimiter, failOpen bool, logger *slog.Logger) RateLimitMiddleware {
-	return NewRateLimitMiddlewareWithPolicy(limiter, func() bool { return failOpen }, logger)
+func NewRateLimitMiddleware(limiter RequestLimiter, failOpen bool, logger *slog.Logger, opts ...Option) RateLimitMiddleware {
+	return NewRateLimitMiddlewareWithPolicy(limiter, func() bool { return failOpen }, logger, opts...)
 }
 
 // NewRateLimitMiddlewareWithPolicy creates a RateLimitMiddleware that calls failOpen on every evaluation failure,
 // so the fail-open policy can change while the application is running. failOpen must be safe for concurrent use.
-func NewRateLimitMiddlewareWithPolicy(limiter RequestLimiter, failOpen func() bool, logger *slog.Logger) RateLimitMiddleware {
+func NewRateLimitMiddlewareWithPolicy(limiter RequestLimiter, failOpen func() bool, logger *slog.Logger, opts ...Option) RateLimitMiddleware {
 	if logger == nil {
 		logger = slog.Default()
 	}
@@ -46,17 +58,24 @@ func NewRateLimitMiddlewareWithPolicy(limiter RequestLimiter, failOpen func() bo
 		failOpen = func() bool { return false }
 	}
 
-	return &rateLimitMiddleware{
-		limiter:  limiter,
-		failOpen: failOpen,
-		logger:   logger,
+	mw := &rateLimitMiddleware{
+		limiter:    limiter,
+		failOpen:   failOpen,
+		trustProxy: true,
+		logger:     logger,
 	}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(mw)
+		}
+	}
+	return mw
 }
 
 // Handle enforces rate limiting on incoming HTTP requests and emits standard rate-limit headers.
 func (m *rateLimitMiddleware) Handle(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ip := extractClientIP(r)
+		ip := extractClientIP(r, m.trustProxy)
 		token := r.Header.Get(apiKeyHeader)
 		hasToken := entity.NormalizeTokenID(token) != ""
 
@@ -136,14 +155,16 @@ func setRateLimitHeaders(w http.ResponseWriter, decision *entity.RateLimitDecisi
 	w.Header().Set("X-RateLimit-Reset", strconv.FormatInt(decision.ResetSeconds, 10))
 }
 
-// extractClientIP resolves and canonicalizes the client IP address from X-Forwarded-For or falls back to RemoteAddr.
-func extractClientIP(r *http.Request) string {
-	xff := r.Header.Get("X-Forwarded-For")
-	if xff != "" {
-		parts := strings.Split(xff, ",")
-		clientIP := strings.TrimSpace(parts[0])
-		if parsed := net.ParseIP(clientIP); parsed != nil {
-			return parsed.String()
+// extractClientIP resolves and canonicalizes the client IP address from X-Forwarded-For (when trustProxy is true)
+// or falls back to RemoteAddr.
+func extractClientIP(r *http.Request, trustProxy bool) string {
+	if trustProxy {
+		if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
+			first, _, _ := strings.Cut(xff, ",")
+			clientIP := strings.TrimSpace(first)
+			if parsed := net.ParseIP(clientIP); parsed != nil {
+				return parsed.String()
+			}
 		}
 	}
 

@@ -255,6 +255,7 @@ func TestInMemoryStore_BlockAndIsBlocked(t *testing.T) {
 	require.ErrorContains(t, store.Block(ctx, entity.LimiterKey{}, 10), "prefix and value must be non-empty")
 	require.ErrorContains(t, store.Block(ctx, key, 0), "duration must be positive")
 	require.ErrorContains(t, store.Block(ctx, key, -5), "duration must be positive")
+	require.ErrorContains(t, store.Block(ctx, key, entity.MaxPolicySeconds+1), "duration exceeds maximum")
 	_, err = store.IsBlocked(ctx, entity.LimiterKey{Prefix: "ip", Value: ""})
 	require.ErrorContains(t, err, "prefix and value must be non-empty")
 
@@ -429,4 +430,78 @@ func TestInMemoryStore_ConcurrentAccess(t *testing.T) {
 	for err := range errCh {
 		require.NoError(t, err)
 	}
+}
+
+func TestInMemoryStore_AmortizedPeriodicSweep(t *testing.T) {
+	algorithms := []struct {
+		name     string
+		strategy func() windowStrategy
+	}{
+		{name: "fixed_window", strategy: func() windowStrategy { return newFixedWindowStrategy() }},
+		{name: "sliding_window", strategy: func() windowStrategy { return newSlidingWindowStrategy() }},
+	}
+
+	for _, alg := range algorithms {
+		t.Run(alg.name+" evicts expired counters, blocks, and tokens while retaining active entries", func(t *testing.T) {
+			clock := newFakeClock(time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC))
+			store := newInMemoryStore(alg.strategy(), clock.Now)
+			ctx := context.Background()
+
+			expiredKey := *entity.NewLimiterKey("ip", "198.51.100.1")
+			activeKey := *entity.NewLimiterKey("ip", "198.51.100.2")
+			expiredBlockKey := *entity.NewLimiterKey("ip", "198.51.100.3")
+			activeBlockKey := *entity.NewLimiterKey("ip", "198.51.100.4")
+			triggerKey := *entity.NewLimiterKey("ip", "198.51.100.99")
+
+			// Seed entries that will expire before the sweep (10s) and entries that remain active (300s).
+			_, err := store.AddRequest(ctx, expiredKey, 0, 5, 10, 10)
+			require.NoError(t, err)
+			_, err = store.AddRequest(ctx, activeKey, 0, 5, 300, 10)
+			require.NoError(t, err)
+			require.NoError(t, store.Block(ctx, expiredBlockKey, 10))
+			require.NoError(t, store.Block(ctx, activeBlockKey, 300))
+			require.NoError(t, store.SaveTokenConfig(ctx, entity.NewTokenConfig("expired-tok", 10, 5, 10, 10)))
+			require.NoError(t, store.SaveTokenConfig(ctx, entity.NewTokenConfig("active-tok", 10, 5, 10, 300)))
+
+			// Advance past the sweep interval and touch an unrelated key so the expired keys are never read directly.
+			clock.Advance(defaultSweepInterval + time.Second)
+			_, err = store.AddRequest(ctx, triggerKey, 0, 5, 10, 10)
+			require.NoError(t, err)
+
+			store.mu.Lock()
+			expiredHasState := store.strategy.hasState(expiredKey.String())
+			activeHasState := store.strategy.hasState(activeKey.String())
+			_, expiredBlockExists := store.blocked[expiredBlockKey.String()]
+			_, activeBlockExists := store.blocked[activeBlockKey.String()]
+			_, expiredTokenExists := store.tokenConfigs[entity.TokenKey("expired-tok").String()]
+			_, activeTokenExists := store.tokenConfigs[entity.TokenKey("active-tok").String()]
+			store.mu.Unlock()
+
+			assert.False(t, expiredHasState)
+			assert.True(t, activeHasState)
+			assert.False(t, expiredBlockExists)
+			assert.True(t, activeBlockExists)
+			assert.False(t, expiredTokenExists)
+			assert.True(t, activeTokenExists)
+		})
+	}
+
+	t.Run("disabled sweep interval skips periodic eviction", func(t *testing.T) {
+		clock := newFakeClock(time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC))
+		store := newInMemoryStore(newFixedWindowStrategy(), clock.Now, nil, WithSweepInterval(0))
+		ctx := context.Background()
+
+		k := *entity.NewLimiterKey("ip", "198.51.100.7")
+		_, err := store.AddRequest(ctx, k, 0, 5, 10, 10)
+		require.NoError(t, err)
+
+		clock.Advance(5 * time.Minute)
+		_, err = store.AddRequest(ctx, *entity.NewLimiterKey("ip", "198.51.100.8"), 0, 5, 10, 10)
+		require.NoError(t, err)
+
+		store.mu.Lock()
+		stillPresent := store.strategy.hasState(k.String())
+		store.mu.Unlock()
+		assert.True(t, stillPresent)
+	})
 }

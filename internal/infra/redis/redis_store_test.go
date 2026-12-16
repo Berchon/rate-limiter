@@ -416,6 +416,7 @@ func TestStore_BlockAndIsBlocked(t *testing.T) {
 		require.ErrorContains(t, store.Block(ctx, entity.LimiterKey{}, 5), "prefix and value must be non-empty")
 		require.ErrorContains(t, store.Block(ctx, validKey, 0), "duration must be positive")
 		require.ErrorContains(t, store.Block(ctx, validKey, -3), "duration must be positive")
+		require.ErrorContains(t, store.Block(ctx, validKey, entity.MaxPolicySeconds+1), "duration exceeds maximum")
 
 		_, err := store.IsBlocked(ctx, entity.LimiterKey{})
 		require.ErrorContains(t, err, "prefix and value must be non-empty")

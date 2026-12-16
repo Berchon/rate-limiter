@@ -10,6 +10,8 @@ import (
 	"github.com/Berchon/rate-limiter/internal/infra/http/playground"
 )
 
+const playgroundCSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; frame-ancestors 'none'; base-uri 'self'"
+
 var allowedPlaygroundAssets = map[string]string{
 	"/":                              "index.html",
 	"/playground":                    "index.html",
@@ -135,6 +137,10 @@ func (h *playgroundHandler) serveFile(w http.ResponseWriter, r *http.Request, na
 		w.Header().Set("Content-Type", contentType)
 	}
 	w.Header().Set("Cache-Control", noStoreCacheControl)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("X-Frame-Options", "DENY")
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	w.Header().Set("Content-Security-Policy", playgroundCSP)
 	w.WriteHeader(http.StatusOK)
 
 	if _, err := w.Write(content); err != nil {

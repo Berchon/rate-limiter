@@ -192,7 +192,7 @@ func TestCreateToken(t *testing.T) {
 		cfg, err := uc.CreateToken(context.Background(), 10, 50, 120, 0)
 		require.Error(t, err)
 		assert.ErrorContains(t, err, "creating token")
-		assert.ErrorContains(t, err, "token TTL must be positive")
+		assert.ErrorContains(t, err, "token TTL must be between 1 and")
 		assert.Nil(t, cfg)
 		assert.False(t, saveCalled)
 	})
@@ -1174,7 +1174,7 @@ func TestRateLimiterUseCase_buildAllowedDecision(t *testing.T) {
 		maxRequests: 25,
 	}
 
-	decision := uc.buildAllowedDecision(policy, service.AddRequestResult{
+	decision := uc.buildAllowedDecision(context.Background(), policy, service.AddRequestResult{
 		Allowed:      true,
 		Remaining:    24,
 		ResetSeconds: 30,

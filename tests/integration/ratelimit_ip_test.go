@@ -56,6 +56,29 @@ func TestRateLimitByIP(t *testing.T) {
 				assert.Equal(t, http.StatusOK, env.get(t, "10.1.1.1", "").Code)
 			})
 
+			t.Run("ignores spoofed X-Forwarded-For when TRUST_PROXY is false", func(t *testing.T) {
+				trustProxy := false
+				opts := defaultEnvOptions(mc.storageType, mc.algorithm)
+				opts.trustProxy = &trustProxy
+				env := setupEnv(t, opts)
+
+				for i := range ipMaxRequests {
+					req := httptest.NewRequest(http.MethodGet, "/protected", nil)
+					req.RemoteAddr = "203.0.113.42:5000"
+					req.Header.Set("X-Forwarded-For", "198.51.100."+strconv.Itoa(i+1))
+					rr := httptest.NewRecorder()
+					env.router.ServeHTTP(rr, req)
+					require.Equal(t, http.StatusOK, rr.Code)
+				}
+
+				req := httptest.NewRequest(http.MethodGet, "/protected", nil)
+				req.RemoteAddr = "203.0.113.42:5000"
+				req.Header.Set("X-Forwarded-For", "198.51.100.250")
+				rr := httptest.NewRecorder()
+				env.router.ServeHTTP(rr, req)
+				assertRateLimited(t, rr)
+			})
+
 			t.Run("handles IPv6 clients independently", func(t *testing.T) {
 				env := setupEnv(t, defaultEnvOptions(mc.storageType, mc.algorithm))
 

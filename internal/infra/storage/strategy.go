@@ -13,6 +13,7 @@ type windowStrategy interface {
 	record(key string, now time.Time, maxRequests, timeWindowSec int) (allowed bool, remaining int, resetSec int64)
 	delete(key string)
 	hasState(key string) bool
+	pruneExpired(now time.Time)
 }
 
 func newWindowStrategy(alg service.Algorithm) (windowStrategy, error) {

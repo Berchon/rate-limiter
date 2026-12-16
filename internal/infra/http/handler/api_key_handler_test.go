@@ -284,14 +284,19 @@ func TestValidateCreateAPIKeyRequest(t *testing.T) {
 	}{
 		{name: "valid minimal values with zero TTL", req: CreateAPIKeyRequest{TimeWindow: 1, MaxRequests: 1, BlockedDuration: 1, TokenTTL: 0}},
 		{name: "valid with positive TTL", req: CreateAPIKeyRequest{TimeWindow: 10, MaxRequests: 5, BlockedDuration: 30, TokenTTL: 60}},
+		{name: "valid at upper bounds", req: CreateAPIKeyRequest{TimeWindow: entity.MaxPolicySeconds, MaxRequests: entity.MaxPolicyRequests, BlockedDuration: entity.MaxPolicySeconds, TokenTTL: entity.MaxPolicySeconds}},
 		{name: "zero struct", req: CreateAPIKeyRequest{}, wantErr: true},
 		{name: "zero time_window", req: CreateAPIKeyRequest{TimeWindow: 0, MaxRequests: 5, BlockedDuration: 10, TokenTTL: 60}, wantErr: true},
 		{name: "negative time_window", req: CreateAPIKeyRequest{TimeWindow: -1, MaxRequests: 5, BlockedDuration: 10, TokenTTL: 60}, wantErr: true},
+		{name: "time_window exceeds max", req: CreateAPIKeyRequest{TimeWindow: entity.MaxPolicySeconds + 1, MaxRequests: 5, BlockedDuration: 10, TokenTTL: 60}, wantErr: true},
 		{name: "zero max_requests", req: CreateAPIKeyRequest{TimeWindow: 5, MaxRequests: 0, BlockedDuration: 10, TokenTTL: 60}, wantErr: true},
 		{name: "negative max_requests", req: CreateAPIKeyRequest{TimeWindow: 5, MaxRequests: -3, BlockedDuration: 10, TokenTTL: 60}, wantErr: true},
+		{name: "max_requests exceeds max", req: CreateAPIKeyRequest{TimeWindow: 5, MaxRequests: entity.MaxPolicyRequests + 1, BlockedDuration: 10, TokenTTL: 60}, wantErr: true},
 		{name: "zero blocked_duration", req: CreateAPIKeyRequest{TimeWindow: 5, MaxRequests: 5, BlockedDuration: 0, TokenTTL: 60}, wantErr: true},
 		{name: "negative blocked_duration", req: CreateAPIKeyRequest{TimeWindow: 5, MaxRequests: 5, BlockedDuration: -10, TokenTTL: 60}, wantErr: true},
+		{name: "blocked_duration exceeds max", req: CreateAPIKeyRequest{TimeWindow: 5, MaxRequests: 5, BlockedDuration: entity.MaxPolicySeconds + 1, TokenTTL: 60}, wantErr: true},
 		{name: "negative token_ttl", req: CreateAPIKeyRequest{TimeWindow: 5, MaxRequests: 5, BlockedDuration: 10, TokenTTL: -1}, wantErr: true},
+		{name: "token_ttl exceeds max", req: CreateAPIKeyRequest{TimeWindow: 5, MaxRequests: 5, BlockedDuration: 10, TokenTTL: entity.MaxPolicySeconds + 1}, wantErr: true},
 	}
 
 	for _, tc := range tests {

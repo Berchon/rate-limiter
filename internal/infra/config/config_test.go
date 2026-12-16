@@ -33,6 +33,7 @@ func TestLoadConfig_DefaultsAndOverrides(t *testing.T) {
 		assert.True(t, cfg.EnableTokenLimiting)
 		assert.Equal(t, 40, cfg.DefaultTokenTTL)
 		assert.False(t, cfg.FailOpen)
+		assert.True(t, cfg.TrustProxy)
 		assert.Equal(t, 5*time.Second, cfg.HTTPReadHeaderTimeout)
 		assert.Equal(t, 10*time.Second, cfg.HTTPReadTimeout)
 		assert.Equal(t, 15*time.Second, cfg.HTTPWriteTimeout)
@@ -40,6 +41,7 @@ func TestLoadConfig_DefaultsAndOverrides(t *testing.T) {
 		assert.Contains(t, buf.String(), "configuration loaded")
 		assert.Contains(t, buf.String(), "rate_limit_algorithm=fixed_window")
 		assert.Contains(t, buf.String(), "fail_open=false")
+		assert.Contains(t, buf.String(), "trust_proxy=true")
 	})
 
 	t.Run("overrides defaults from environment variables and masks redis credentials in logs", func(t *testing.T) {
@@ -54,6 +56,7 @@ func TestLoadConfig_DefaultsAndOverrides(t *testing.T) {
 		t.Setenv("ENABLE_TOKEN_LIMITING", "false")
 		t.Setenv("DEFAULT_TOKEN_TTL", "300")
 		t.Setenv("FAIL_OPEN", "true")
+		t.Setenv("TRUST_PROXY", "false")
 		t.Setenv("HTTP_READ_HEADER_TIMEOUT", "3s")
 		t.Setenv("HTTP_READ_TIMEOUT", "8s")
 		t.Setenv("HTTP_WRITE_TIMEOUT", "12s")
@@ -73,6 +76,7 @@ func TestLoadConfig_DefaultsAndOverrides(t *testing.T) {
 		assert.Equal(t, 120, cfg.RateByIPBlockedDuration)
 		assert.False(t, cfg.EnableTokenLimiting)
 		assert.Equal(t, 300, cfg.DefaultTokenTTL)
+		assert.False(t, cfg.TrustProxy)
 		assert.True(t, cfg.FailOpen)
 		assert.Equal(t, 3*time.Second, cfg.HTTPReadHeaderTimeout)
 		assert.Equal(t, 8*time.Second, cfg.HTTPReadTimeout)

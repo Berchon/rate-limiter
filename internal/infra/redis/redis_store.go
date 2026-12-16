@@ -134,6 +134,9 @@ func (r *Store) Block(ctx context.Context, key entity.LimiterKey, durationSec in
 	if durationSec <= 0 {
 		return fmt.Errorf("blocking key %s: duration must be positive, got %d", key.String(), durationSec)
 	}
+	if durationSec > entity.MaxPolicySeconds {
+		return fmt.Errorf("blocking key %s: duration exceeds maximum %d, got %d", key.String(), entity.MaxPolicySeconds, durationSec)
+	}
 
 	ttl := time.Duration(durationSec) * time.Second
 	pipe := r.client.TxPipeline()

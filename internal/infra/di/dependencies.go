@@ -145,9 +145,14 @@ func wireHTTPDependencies(runtime *usecase.RuntimeConfig, rateLimiterUC usecase.
 			EnableTokenLimiting:     snapshot.EnableTokenLimiting,
 			DefaultTokenTTL:         snapshot.DefaultTokenTTL,
 		}, logger, handler.WithRuntimeSettings(runtime)),
-		RateLimitMiddleware: middleware.NewRateLimitMiddlewareWithPolicy(rateLimiterUC, runtime.FailOpen, logger),
-		logger:              logger,
-		closer:              closer,
+		RateLimitMiddleware: middleware.NewRateLimitMiddlewareWithPolicy(
+			rateLimiterUC,
+			runtime.FailOpen,
+			logger,
+			middleware.WithTrustProxy(cfg.TrustProxy),
+		),
+		logger: logger,
+		closer: closer,
 	}
 }
 

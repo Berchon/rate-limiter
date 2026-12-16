@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"sync"
 
+	"github.com/Berchon/rate-limiter/internal/business/entity"
 	"github.com/Berchon/rate-limiter/internal/business/service"
 )
 
@@ -26,9 +27,9 @@ type RuntimeSettings struct {
 
 const (
 	// MaxRuntimeSeconds caps every duration-like runtime setting (one year) so conversions to time.Duration cannot overflow.
-	MaxRuntimeSeconds = 365 * 24 * 60 * 60
+	MaxRuntimeSeconds = entity.MaxPolicySeconds
 	// MaxRuntimeRequests caps the per-window request limit that can be set at runtime.
-	MaxRuntimeRequests = 1_000_000
+	MaxRuntimeRequests = entity.MaxPolicyRequests
 )
 
 // Validate checks that every parameter is within its allowed range.

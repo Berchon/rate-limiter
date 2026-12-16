@@ -95,6 +95,7 @@ type envOptions struct {
 	algorithm           string
 	enableTokenLimiting bool
 	failOpen            bool
+	trustProxy          *bool
 	ipMaxRequests       int
 	ipTimeWindowSec     int
 	ipBlockedDuration   int
@@ -148,6 +149,11 @@ func loadConfigWithOptions(t *testing.T, redisURL string, opts envOptions) *conf
 	t.Setenv("ENABLE_TOKEN_LIMITING", strconv.FormatBool(opts.enableTokenLimiting))
 	t.Setenv("DEFAULT_TOKEN_TTL", strconv.Itoa(defaultTokenTTL))
 	t.Setenv("FAIL_OPEN", strconv.FormatBool(opts.failOpen))
+	trustProxy := true
+	if opts.trustProxy != nil {
+		trustProxy = *opts.trustProxy
+	}
+	t.Setenv("TRUST_PROXY", strconv.FormatBool(trustProxy))
 
 	cfg, err := config.LoadConfigWithLogger(discardLogger())
 	require.NoError(t, err)

@@ -121,7 +121,7 @@ func (uc *rateLimiterUseCase) CreateToken(
 		return nil, fmt.Errorf("saving token config: %w", err)
 	}
 
-	uc.logger.Info("api token created",
+	uc.logger.InfoContext(ctx, "api token created",
 		"time_window_sec", cfg.TimeWindowSeconds,
 		"max_requests", cfg.MaxRequests,
 		"blocked_duration_sec", cfg.BlockedDurationSeconds,
@@ -192,10 +192,12 @@ func (uc *rateLimiterUseCase) resolvePolicy(ctx context.Context, ip, token strin
 			return policy, nil
 		}
 
-		uc.logger.Debug("token not found or expired, falling back to ip policy", "ip", canonicalIP)
+		if uc.logger.Enabled(ctx, slog.LevelDebug) {
+			uc.logger.DebugContext(ctx, "token not found or expired, falling back to ip policy", "ip", canonicalIP)
+		}
 	}
 
-	return uc.ipPolicy(cfg, canonicalIP), nil
+	return uc.ipPolicy(ctx, cfg, canonicalIP), nil
 }
 
 func (uc *rateLimiterUseCase) resolveTokenPolicy(ctx context.Context, token string) (resolvedPolicy, bool, error) {
@@ -207,11 +209,13 @@ func (uc *rateLimiterUseCase) resolveTokenPolicy(ctx context.Context, token stri
 		return resolvedPolicy{}, false, nil
 	}
 
-	uc.logger.Debug("rate limit policy resolved",
-		"key_type", entity.KeyPrefixToken,
-		"max_requests", cfg.MaxRequests,
-		"time_window_sec", cfg.TimeWindowSeconds,
-	)
+	if uc.logger.Enabled(ctx, slog.LevelDebug) {
+		uc.logger.DebugContext(ctx, "rate limit policy resolved",
+			"key_type", entity.KeyPrefixToken,
+			"max_requests", cfg.MaxRequests,
+			"time_window_sec", cfg.TimeWindowSeconds,
+		)
+	}
 
 	return resolvedPolicy{
 		key:                entity.TokenKey(token),
@@ -221,15 +225,17 @@ func (uc *rateLimiterUseCase) resolveTokenPolicy(ctx context.Context, token stri
 	}, true, nil
 }
 
-func (uc *rateLimiterUseCase) ipPolicy(limits RateLimiterConfig, ip string) resolvedPolicy {
+func (uc *rateLimiterUseCase) ipPolicy(ctx context.Context, limits RateLimiterConfig, ip string) resolvedPolicy {
 	canonicalIP := strings.TrimSpace(ip)
 
-	uc.logger.Debug("rate limit policy resolved",
-		"key_type", entity.KeyPrefixIP,
-		"ip", canonicalIP,
-		"max_requests", limits.IPMaxRequests,
-		"time_window_sec", limits.IPTimeWindowSec,
-	)
+	if uc.logger.Enabled(ctx, slog.LevelDebug) {
+		uc.logger.DebugContext(ctx, "rate limit policy resolved",
+			"key_type", entity.KeyPrefixIP,
+			"ip", canonicalIP,
+			"max_requests", limits.IPMaxRequests,
+			"time_window_sec", limits.IPTimeWindowSec,
+		)
+	}
 
 	return resolvedPolicy{
 		key:                entity.LimiterKey{Prefix: entity.KeyPrefixIP, Value: canonicalIP},
@@ -250,10 +256,12 @@ func (uc *rateLimiterUseCase) checkBlocked(ctx context.Context, policy resolvedP
 		return nil, nil
 	}
 
-	uc.logger.Debug("request rejected: key is blocked",
-		"key_type", policy.key.Prefix,
-		"retry_after_sec", status.RemainingSeconds,
-	)
+	if uc.logger.Enabled(ctx, slog.LevelDebug) {
+		uc.logger.DebugContext(ctx, "request rejected: key is blocked",
+			"key_type", policy.key.Prefix,
+			"retry_after_sec", status.RemainingSeconds,
+		)
+	}
 
 	return &entity.RateLimitDecision{
 		Allowed:           false,
@@ -271,21 +279,24 @@ func (uc *rateLimiterUseCase) buildDecision(
 	result service.AddRequestResult,
 ) (*entity.RateLimitDecision, error) {
 	if result.Allowed {
-		return uc.buildAllowedDecision(policy, result), nil
+		return uc.buildAllowedDecision(ctx, policy, result), nil
 	}
 
 	return uc.buildRejectedDecision(ctx, policy, result)
 }
 
 func (uc *rateLimiterUseCase) buildAllowedDecision(
+	ctx context.Context,
 	policy resolvedPolicy,
 	result service.AddRequestResult,
 ) *entity.RateLimitDecision {
-	uc.logger.Debug("request allowed",
-		"key_type", policy.key.Prefix,
-		"remaining", result.Remaining,
-		"reset_sec", result.ResetSeconds,
-	)
+	if uc.logger.Enabled(ctx, slog.LevelDebug) {
+		uc.logger.DebugContext(ctx, "request allowed",
+			"key_type", policy.key.Prefix,
+			"remaining", result.Remaining,
+			"reset_sec", result.ResetSeconds,
+		)
+	}
 
 	return &entity.RateLimitDecision{
 		Allowed:           true,
@@ -307,10 +318,12 @@ func (uc *rateLimiterUseCase) buildRejectedDecision(
 		return nil, err
 	}
 
-	uc.logger.Debug("request rejected: rate limit exceeded",
-		"key_type", policy.key.Prefix,
-		"retry_after_sec", retryAfter,
-	)
+	if uc.logger.Enabled(ctx, slog.LevelDebug) {
+		uc.logger.DebugContext(ctx, "request rejected: rate limit exceeded",
+			"key_type", policy.key.Prefix,
+			"retry_after_sec", retryAfter,
+		)
+	}
 
 	return &entity.RateLimitDecision{
 		Allowed:           false,

@@ -190,6 +190,7 @@ Copy `.env.example` to `.env` for local runs (`cp .env.example .env`). Environme
 | `ENABLE_TOKEN_LIMITING` | `true` | `true` \| `false` | Enables or disables `API_KEY` token overrides |
 | `DEFAULT_TOKEN_TTL` | `40` | Positive integer (seconds) | Default token lifetime when `token_ttl` is `0` |
 | `FAIL_OPEN` | `false` | `true` \| `false` | `false` returns `503` on store outage; `true` allows requests |
+| `TRUST_PROXY` | `true` | `true` \| `false` | `true` trusts `X-Forwarded-For` behind a reverse proxy; `false` uses `RemoteAddr` only to prevent IP spoofing |
 
 ---
 

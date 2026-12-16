@@ -156,6 +156,12 @@ func TestPlaygroundEndpoints(t *testing.T) {
 				assert.Empty(t, rec.Header().Get("X-RateLimit-Limit"))
 				if tc.expectedStatus == http.StatusOK {
 					assert.Equal(t, "no-store, no-cache, must-revalidate", rec.Header().Get("Cache-Control"))
+					assert.Equal(t, "nosniff", rec.Header().Get("X-Content-Type-Options"))
+					if tc.path != "/playground/config" {
+						assert.Equal(t, "DENY", rec.Header().Get("X-Frame-Options"))
+						assert.Equal(t, "no-referrer", rec.Header().Get("Referrer-Policy"))
+						assert.NotEmpty(t, rec.Header().Get("Content-Security-Policy"))
+					}
 				}
 				if tc.expectedTypeSubstr != "" {
 					assert.Contains(t, rec.Header().Get("Content-Type"), tc.expectedTypeSubstr)
