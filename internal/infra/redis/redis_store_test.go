@@ -29,7 +29,7 @@ func (s stubWindowStrategy) addRequest(
 	return s.res, s.err
 }
 
-func newTestStore(t *testing.T) (*miniredis.Miniredis, *goredis.Client, *Store) {
+func newTestStoreWithAlgorithm(t *testing.T, alg service.Algorithm) (*miniredis.Miniredis, *goredis.Client, *Store) {
 	t.Helper()
 
 	mr := miniredis.RunT(t)
@@ -40,7 +40,15 @@ func newTestStore(t *testing.T) (*miniredis.Miniredis, *goredis.Client, *Store) 
 		_ = client.Close()
 	})
 
-	return mr, client, NewStore(client)
+	store, err := NewStoreWithAlgorithm(client, alg)
+	require.NoError(t, err)
+
+	return mr, client, store
+}
+
+func newTestStore(t *testing.T) (*miniredis.Miniredis, *goredis.Client, *Store) {
+	t.Helper()
+	return newTestStoreWithAlgorithm(t, service.AlgorithmFixedWindow)
 }
 
 func TestStore_NilClientAndReceiver(t *testing.T) {

@@ -1,10 +1,8 @@
 package integration
 
 import (
-	"context"
 	"net/http"
 	"testing"
-	"time"
 
 	"github.com/Berchon/rate-limiter/internal/infra/app"
 	"github.com/Berchon/rate-limiter/internal/infra/config"
@@ -103,26 +101,14 @@ func TestApplicationStartsWhenRedisIsUnreachable(t *testing.T) {
 					application, err := app.NewAppWithLogger(discardLogger())
 					require.NoError(t, err)
 
-					ctx, cancel := context.WithCancel(context.Background())
-					done := make(chan error, 1)
-					go func() { done <- application.Run(ctx) }()
-
-					base := "http://127.0.0.1:" + appPort
-					waitForServer(t, base+"/health")
+					base, stop := startApp(t, application, appPort)
 
 					resp, err := http.Get(base + "/protected")
 					require.NoError(t, err)
 					_ = resp.Body.Close()
 					assert.Equal(t, tc.wantStatus, resp.StatusCode)
 
-					cancel()
-
-					select {
-					case err := <-done:
-						assert.NoError(t, err)
-					case <-time.After(10 * time.Second):
-						t.Fatal("application did not shut down gracefully")
-					}
+					stop()
 				})
 			}
 		})

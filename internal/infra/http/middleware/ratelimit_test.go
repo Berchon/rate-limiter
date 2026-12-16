@@ -10,6 +10,7 @@ import (
 	stdhttp "net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
@@ -531,27 +532,38 @@ func (w *failingWriteResponseWriter) Write([]byte) (int, error) {
 }
 
 func TestWriteJSONErrorHelpers(t *testing.T) {
-	t.Run("writeRateLimitExceeded writes 429 JSON error", func(t *testing.T) {
-		rr := httptest.NewRecorder()
-		writeRateLimitExceeded(rr)
+	errorWriters := []struct {
+		name       string
+		write      func(stdhttp.ResponseWriter)
+		wantStatus int
+		wantError  string
+	}{
+		{
+			name:       "writeRateLimitExceeded writes 429 JSON error",
+			write:      writeRateLimitExceeded,
+			wantStatus: stdhttp.StatusTooManyRequests,
+			wantError:  expectedExceededError,
+		},
+		{
+			name:       "writeServiceUnavailable writes 503 JSON error",
+			write:      writeServiceUnavailable,
+			wantStatus: stdhttp.StatusServiceUnavailable,
+			wantError:  expectedUnavailableError,
+		},
+	}
 
-		assert.Equal(t, stdhttp.StatusTooManyRequests, rr.Code)
-		assert.Equal(t, "application/json", rr.Header().Get("Content-Type"))
-		var payload map[string]string
-		require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &payload))
-		assert.Equal(t, expectedExceededError, payload["error"])
-	})
+	for _, tc := range errorWriters {
+		t.Run(tc.name, func(t *testing.T) {
+			rr := httptest.NewRecorder()
+			tc.write(rr)
 
-	t.Run("writeServiceUnavailable writes 503 JSON error", func(t *testing.T) {
-		rr := httptest.NewRecorder()
-		writeServiceUnavailable(rr)
-
-		assert.Equal(t, stdhttp.StatusServiceUnavailable, rr.Code)
-		assert.Equal(t, "application/json", rr.Header().Get("Content-Type"))
-		var payload map[string]string
-		require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &payload))
-		assert.Equal(t, expectedUnavailableError, payload["error"])
-	})
+			require.Equal(t, tc.wantStatus, rr.Code)
+			assert.Equal(t, "application/json", rr.Header().Get("Content-Type"))
+			var payload map[string]string
+			require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &payload))
+			assert.Equal(t, tc.wantError, payload["error"])
+		})
+	}
 
 	t.Run("writeJSONError handles write failure without panicking", func(t *testing.T) {
 		fw := &failingWriteResponseWriter{}
@@ -560,5 +572,50 @@ func TestWriteJSONErrorHelpers(t *testing.T) {
 		})
 		assert.Equal(t, stdhttp.StatusTooManyRequests, fw.statusCode)
 		assert.Equal(t, "application/json", fw.Header().Get("Content-Type"))
+	})
+}
+
+func TestRateLimitMiddleware_WithClock(t *testing.T) {
+	fixedNow := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	discard := slog.New(slog.NewTextHandler(io.Discard, nil))
+
+	t.Run("uses injected clock timestamp when calling limiter", func(t *testing.T) {
+		limiterMock := usecaseMock.NewMockRateLimiterUseCase(t)
+		limiterMock.EXPECT().
+			AllowRequest(mock.Anything, "192.0.2.10", "", fixedNow).
+			Return(&entity.RateLimitDecision{Allowed: true, Limit: 5, Remaining: 4, ResetSeconds: 60}, nil).
+			Once()
+
+		mw := NewRateLimitMiddleware(limiterMock, false, discard, WithClock(func() time.Time { return fixedNow }))
+		req := httptest.NewRequest(stdhttp.MethodGet, "/protected", nil)
+		req.RemoteAddr = "192.0.2.10:1234"
+		rec := httptest.NewRecorder()
+
+		mw.Handle(stdhttp.HandlerFunc(func(w stdhttp.ResponseWriter, _ *stdhttp.Request) {
+			w.WriteHeader(stdhttp.StatusOK)
+		})).ServeHTTP(rec, req)
+
+		assert.Equal(t, stdhttp.StatusOK, rec.Code)
+	})
+
+	t.Run("ignores nil clock option and keeps default system clock", func(t *testing.T) {
+		limiterMock := usecaseMock.NewMockRateLimiterUseCase(t)
+		limiterMock.EXPECT().
+			AllowRequest(mock.Anything, "192.0.2.11", "", mock.MatchedBy(func(ts time.Time) bool {
+				return !ts.IsZero()
+			})).
+			Return(&entity.RateLimitDecision{Allowed: true, Limit: 5, Remaining: 4, ResetSeconds: 60}, nil).
+			Once()
+
+		mw := NewRateLimitMiddleware(limiterMock, false, discard, WithClock(nil))
+		req := httptest.NewRequest(stdhttp.MethodGet, "/protected", nil)
+		req.RemoteAddr = "192.0.2.11:1234"
+		rec := httptest.NewRecorder()
+
+		mw.Handle(stdhttp.HandlerFunc(func(w stdhttp.ResponseWriter, _ *stdhttp.Request) {
+			w.WriteHeader(stdhttp.StatusOK)
+		})).ServeHTTP(rec, req)
+
+		assert.Equal(t, stdhttp.StatusOK, rec.Code)
 	})
 }

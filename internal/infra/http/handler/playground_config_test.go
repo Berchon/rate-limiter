@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
-	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -69,7 +68,7 @@ func newRuntimePlayground(t *testing.T, rt RuntimeSettingsService) PlaygroundHan
 	t.Helper()
 	return NewPlaygroundHandler(
 		PlaygroundConfig{StorageType: "memory"},
-		slog.New(slog.NewTextHandler(io.Discard, nil)),
+		newDiscardLogger(),
 		WithRuntimeSettings(rt),
 	)
 }
@@ -167,6 +166,7 @@ func TestPlaygroundHandler_RuntimeConfig_Put(t *testing.T) {
 		rec := doConfigRequest(h, http.MethodPut, body)
 
 		require.Equal(t, http.StatusOK, rec.Code)
+		require.Len(t, rt.updates, 1)
 		assert.Equal(t, service.AlgorithmSlidingWindow, rt.updates[0].Algorithm)
 	})
 

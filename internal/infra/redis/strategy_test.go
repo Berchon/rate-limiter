@@ -6,16 +6,12 @@ import (
 
 	"github.com/Berchon/rate-limiter/internal/business/entity"
 	"github.com/Berchon/rate-limiter/internal/business/service"
-	"github.com/alicebob/miniredis/v2"
-	goredis "github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 func TestNewStoreWithAlgorithm(t *testing.T) {
-	mr := miniredis.RunT(t)
-	client := goredis.NewClient(&goredis.Options{Addr: mr.Addr()})
-	t.Cleanup(func() { _ = client.Close() })
+	_, client, _ := newTestStore(t)
 
 	tests := []struct {
 		name         string

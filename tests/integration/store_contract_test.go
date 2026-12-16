@@ -31,12 +31,14 @@ type storeFactory struct {
 func storeFactories() []storeFactory {
 	return []storeFactory{
 		{name: "redis/fixed_window", new: func(t *testing.T) service.LimiterStore {
+			t.Helper()
 			mr := miniredis.RunT(t)
 			client := redis.NewClient(&redis.Options{Addr: mr.Addr()})
 			t.Cleanup(func() { _ = client.Close() })
 			return redisStore.NewStore(client)
 		}},
 		{name: "redis/sliding_window", new: func(t *testing.T) service.LimiterStore {
+			t.Helper()
 			mr := miniredis.RunT(t)
 			client := redis.NewClient(&redis.Options{Addr: mr.Addr()})
 			t.Cleanup(func() { _ = client.Close() })
@@ -45,9 +47,11 @@ func storeFactories() []storeFactory {
 			return store
 		}},
 		{name: "memory/fixed_window", new: func(t *testing.T) service.LimiterStore {
+			t.Helper()
 			return storage.NewInMemoryStore()
 		}},
 		{name: "memory/sliding_window", new: func(t *testing.T) service.LimiterStore {
+			t.Helper()
 			store, err := storage.NewInMemoryStoreWithAlgorithm(service.AlgorithmSlidingWindow)
 			require.NoError(t, err)
 			return store
@@ -240,22 +244,27 @@ func TestInMemoryStorePeriodicSweep(t *testing.T) {
 
 	for _, alg := range []service.Algorithm{service.AlgorithmFixedWindow, service.AlgorithmSlidingWindow} {
 		t.Run(string(alg), func(t *testing.T) {
-			store, err := storage.NewInMemoryStoreWithAlgorithm(alg, storage.WithSweepInterval(10*time.Millisecond))
+			clock := newFakeClock()
+			store, err := storage.NewInMemoryStoreWithAlgorithm(
+				alg,
+				storage.WithSweepInterval(10*time.Millisecond),
+				storage.WithClock(clock.Now),
+			)
 			require.NoError(t, err)
 
 			expiredKey := *entity.NewLimiterKey("ip", "203.0.113.71")
 			expiredBlockKey := *entity.NewLimiterKey("ip", "203.0.113.72")
 			triggerKey := *entity.NewLimiterKey("ip", "203.0.113.73")
 
-			_, err = store.AddRequest(ctx, expiredKey, 0, 5, 1, 1)
+			_, err = store.AddRequest(ctx, expiredKey, clock.Now().UnixMilli(), 5, 1, 1)
 			require.NoError(t, err)
 			require.NoError(t, store.Block(ctx, expiredBlockKey, 1))
 			require.NoError(t, store.SaveTokenConfig(ctx, entity.NewTokenConfig("sweep-tok", 1, 5, 1, 1)))
 
-			time.Sleep(expiryMargin(1))
+			clock.Advance(expiryMargin(1))
 
 			// Trigger sweep via an unrelated key and verify expired entries are gone.
-			res, err := store.AddRequest(ctx, triggerKey, 0, 5, 5, 5)
+			res, err := store.AddRequest(ctx, triggerKey, clock.Now().UnixMilli(), 5, 5, 5)
 			require.NoError(t, err)
 			assert.True(t, res.Allowed)
 

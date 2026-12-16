@@ -180,6 +180,11 @@ func TestServer_StartAndStopLifecycle(t *testing.T) {
 	go func() {
 		errCh <- srv.Start()
 	}()
+	t.Cleanup(func() {
+		stopCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		_ = srv.Stop(stopCtx)
+	})
 
 	require.Eventually(t, func() bool {
 		return srv.Addr() != ":0"
@@ -256,6 +261,11 @@ func TestServer_Stop_EdgeCases(t *testing.T) {
 		go func() {
 			startErrCh <- srv.Start()
 		}()
+		t.Cleanup(func() {
+			stopCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			_ = srv.Stop(stopCtx)
+		})
 
 		require.Eventually(t, func() bool {
 			return srv.Addr() != ":0"
@@ -271,7 +281,13 @@ func TestServer_Stop_EdgeCases(t *testing.T) {
 			}
 		}()
 
-		<-inHandler
+		select {
+		case <-inHandler:
+		case <-reqDone:
+			t.Fatal("slow request finished before entering handler")
+		case <-time.After(2 * time.Second):
+			t.Fatal("timed out waiting for slow request to enter handler")
+		}
 
 		stopCtx, cancel := context.WithTimeout(context.Background(), 25*time.Millisecond)
 		defer cancel()

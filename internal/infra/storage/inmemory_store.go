@@ -47,6 +47,16 @@ func WithSweepInterval(interval time.Duration) Option {
 	}
 }
 
+// WithClock overrides the clock used for expiration and sweep scheduling.
+// A nil function is ignored, keeping the default system clock.
+func WithClock(now func() time.Time) Option {
+	return func(s *InMemoryStore) {
+		if now != nil {
+			s.now = now
+		}
+	}
+}
+
 // NewInMemoryStore creates a new InMemoryStore backed by the system clock using the fixed-window algorithm.
 func NewInMemoryStore() *InMemoryStore {
 	return newInMemoryStore(newFixedWindowStrategy(), time.Now)

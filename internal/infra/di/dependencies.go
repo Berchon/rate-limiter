@@ -37,13 +37,37 @@ type Dependencies struct {
 	closeErr  error
 }
 
+// Option customizes optional behavior when building application dependencies.
+type Option func(*buildOptions)
+
+type buildOptions struct {
+	now func() time.Time
+}
+
+// WithClock overrides the clock used by the in-memory store and HTTP rate-limit middleware.
+// A nil function is ignored, keeping the default system clock.
+func WithClock(now func() time.Time) Option {
+	return func(o *buildOptions) {
+		if now != nil {
+			o.now = now
+		}
+	}
+}
+
 // BuildDependencies initializes storage according to STORAGE_TYPE and RATE_LIMIT_ALGORITHM,
 // along with use cases, handlers, and middleware.
-func BuildDependencies(cfg *config.Config, logger *slog.Logger) (*Dependencies, error) {
+func BuildDependencies(cfg *config.Config, logger *slog.Logger, opts ...Option) (*Dependencies, error) {
 	logger = resolveLogger(logger)
 
 	if cfg == nil {
 		return nil, errors.New("config cannot be nil")
+	}
+
+	var buildOpts buildOptions
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&buildOpts)
+		}
 	}
 
 	alg, err := service.ParseAlgorithm(cfg.RateLimitAlgorithm)
@@ -51,7 +75,7 @@ func BuildDependencies(cfg *config.Config, logger *slog.Logger) (*Dependencies, 
 		return nil, err
 	}
 
-	store, closer, err := buildStore(context.Background(), cfg, alg, logger)
+	store, closer, err := buildStore(context.Background(), cfg, alg, buildOpts.now, logger)
 	if err != nil {
 		return nil, err
 	}
@@ -66,7 +90,7 @@ func BuildDependencies(cfg *config.Config, logger *slog.Logger) (*Dependencies, 
 
 	rateLimiterUC := usecase.NewRateLimiterUseCaseWithSource(store, runtime, logger)
 
-	return wireHTTPDependencies(runtime, rateLimiterUC, cfg, closer, logger), nil
+	return wireHTTPDependencies(runtime, rateLimiterUC, cfg, buildOpts.now, closer, logger), nil
 }
 
 // HTTPHandlers returns the route handler bundle for registering HTTP routes without coupling HTTP packages to di.
@@ -128,7 +152,7 @@ func buildRuntimeConfig(store service.LimiterStore, cfg *config.Config, alg serv
 	)
 }
 
-func wireHTTPDependencies(runtime *usecase.RuntimeConfig, rateLimiterUC usecase.RateLimiterUseCase, cfg *config.Config, closer io.Closer, logger *slog.Logger) *Dependencies {
+func wireHTTPDependencies(runtime *usecase.RuntimeConfig, rateLimiterUC usecase.RateLimiterUseCase, cfg *config.Config, now func() time.Time, closer io.Closer, logger *slog.Logger) *Dependencies {
 	snapshot := runtime.Snapshot()
 
 	return &Dependencies{
@@ -150,16 +174,17 @@ func wireHTTPDependencies(runtime *usecase.RuntimeConfig, rateLimiterUC usecase.
 			runtime.FailOpen,
 			logger,
 			middleware.WithTrustProxy(cfg.TrustProxy),
+			middleware.WithClock(now),
 		),
 		logger: logger,
 		closer: closer,
 	}
 }
 
-func buildStore(ctx context.Context, cfg *config.Config, alg service.Algorithm, logger *slog.Logger) (service.LimiterStore, io.Closer, error) {
+func buildStore(ctx context.Context, cfg *config.Config, alg service.Algorithm, now func() time.Time, logger *slog.Logger) (service.LimiterStore, io.Closer, error) {
 	switch cfg.StorageType {
 	case config.StorageTypeMemory:
-		return buildInMemoryStore(alg, logger)
+		return buildInMemoryStore(alg, now, logger)
 	case config.StorageTypeRedis:
 		return buildRedisStore(ctx, cfg.RedisURL, alg, logger)
 	default:
@@ -167,9 +192,9 @@ func buildStore(ctx context.Context, cfg *config.Config, alg service.Algorithm, 
 	}
 }
 
-func buildInMemoryStore(alg service.Algorithm, logger *slog.Logger) (service.LimiterStore, io.Closer, error) {
+func buildInMemoryStore(alg service.Algorithm, now func() time.Time, logger *slog.Logger) (service.LimiterStore, io.Closer, error) {
 	logger.Info("using in-memory storage backend", "algorithm", string(alg))
-	store, err := storage.NewInMemoryStoreWithAlgorithm(alg)
+	store, err := storage.NewInMemoryStoreWithAlgorithm(alg, storage.WithClock(now))
 	if err != nil {
 		return nil, nil, err
 	}

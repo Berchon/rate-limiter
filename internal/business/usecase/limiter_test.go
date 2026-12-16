@@ -226,6 +226,7 @@ func TestAllowRequest(t *testing.T) {
 		name            string
 		cfg             RateLimiterConfig
 		store           service.LimiterStore
+		buildStore      func(t *testing.T) service.LimiterStore
 		ip              string
 		token           string
 		wantDecision    *entity.RateLimitDecision
@@ -237,19 +238,21 @@ func TestAllowRequest(t *testing.T) {
 			cfg:   defaultTestConfig(),
 			ip:    "192.168.1.10",
 			token: "",
-			store: &stubLimiterStore{
-				addRequestFn: func(_ context.Context, key entity.LimiterKey, ts int64, maxReq, winSec, blockSec int) (service.AddRequestResult, error) {
-					assert.Equal(t, "ip:192.168.1.10", key.String())
-					assert.Equal(t, now.UnixMilli(), ts)
-					assert.Equal(t, 10, maxReq)
-					assert.Equal(t, 60, winSec)
-					assert.Equal(t, 300, blockSec)
-					return service.AddRequestResult{
-						Allowed:      true,
-						Remaining:    9,
-						ResetSeconds: 60,
-					}, nil
-				},
+			buildStore: func(t *testing.T) service.LimiterStore {
+				return &stubLimiterStore{
+					addRequestFn: func(_ context.Context, key entity.LimiterKey, ts int64, maxReq, winSec, blockSec int) (service.AddRequestResult, error) {
+						assert.Equal(t, "ip:192.168.1.10", key.String())
+						assert.Equal(t, now.UnixMilli(), ts)
+						assert.Equal(t, 10, maxReq)
+						assert.Equal(t, 60, winSec)
+						assert.Equal(t, 300, blockSec)
+						return service.AddRequestResult{
+							Allowed:      true,
+							Remaining:    9,
+							ResetSeconds: 60,
+						}, nil
+					},
+				}
 			},
 			wantDecision: &entity.RateLimitDecision{
 				Allowed:           true,
@@ -271,22 +274,24 @@ func TestAllowRequest(t *testing.T) {
 			},
 			ip:    "10.0.0.1",
 			token: "secret-token-value",
-			store: &stubLimiterStore{
-				getConfigByTokenFn: func(_ context.Context, _ string) (*entity.TokenConfig, error) {
-					t.Fatal("GetConfigByToken should not be called when token limiting is disabled")
-					return nil, nil
-				},
-				addRequestFn: func(_ context.Context, key entity.LimiterKey, _ int64, maxReq, winSec, blockSec int) (service.AddRequestResult, error) {
-					assert.Equal(t, "ip:10.0.0.1", key.String())
-					assert.Equal(t, 5, maxReq)
-					assert.Equal(t, 10, winSec)
-					assert.Equal(t, 20, blockSec)
-					return service.AddRequestResult{
-						Allowed:      true,
-						Remaining:    4,
-						ResetSeconds: 10,
-					}, nil
-				},
+			buildStore: func(t *testing.T) service.LimiterStore {
+				return &stubLimiterStore{
+					getConfigByTokenFn: func(_ context.Context, _ string) (*entity.TokenConfig, error) {
+						t.Fatal("GetConfigByToken should not be called when token limiting is disabled")
+						return nil, nil
+					},
+					addRequestFn: func(_ context.Context, key entity.LimiterKey, _ int64, maxReq, winSec, blockSec int) (service.AddRequestResult, error) {
+						assert.Equal(t, "ip:10.0.0.1", key.String())
+						assert.Equal(t, 5, maxReq)
+						assert.Equal(t, 10, winSec)
+						assert.Equal(t, 20, blockSec)
+						return service.AddRequestResult{
+							Allowed:      true,
+							Remaining:    4,
+							ResetSeconds: 10,
+						}, nil
+					},
+				}
 			},
 			wantDecision: &entity.RateLimitDecision{
 				Allowed:           true,
@@ -302,22 +307,24 @@ func TestAllowRequest(t *testing.T) {
 			cfg:   defaultTestConfig(),
 			ip:    "10.0.0.2",
 			token: "secret-token-value",
-			store: &stubLimiterStore{
-				getConfigByTokenFn: func(_ context.Context, token string) (*entity.TokenConfig, error) {
-					assert.Equal(t, "secret-token-value", token)
-					return tokenCfg, nil
-				},
-				addRequestFn: func(_ context.Context, key entity.LimiterKey, _ int64, maxReq, winSec, blockSec int) (service.AddRequestResult, error) {
-					assert.Equal(t, "token:secret-token-value", key.String())
-					assert.Equal(t, 100, maxReq)
-					assert.Equal(t, 30, winSec)
-					assert.Equal(t, 180, blockSec)
-					return service.AddRequestResult{
-						Allowed:      true,
-						Remaining:    99,
-						ResetSeconds: 30,
-					}, nil
-				},
+			buildStore: func(t *testing.T) service.LimiterStore {
+				return &stubLimiterStore{
+					getConfigByTokenFn: func(_ context.Context, token string) (*entity.TokenConfig, error) {
+						assert.Equal(t, "secret-token-value", token)
+						return tokenCfg, nil
+					},
+					addRequestFn: func(_ context.Context, key entity.LimiterKey, _ int64, maxReq, winSec, blockSec int) (service.AddRequestResult, error) {
+						assert.Equal(t, "token:secret-token-value", key.String())
+						assert.Equal(t, 100, maxReq)
+						assert.Equal(t, 30, winSec)
+						assert.Equal(t, 180, blockSec)
+						return service.AddRequestResult{
+							Allowed:      true,
+							Remaining:    99,
+							ResetSeconds: 30,
+						}, nil
+					},
+				}
 			},
 			wantDecision: &entity.RateLimitDecision{
 				Allowed:           true,
@@ -333,19 +340,21 @@ func TestAllowRequest(t *testing.T) {
 			cfg:   defaultTestConfig(),
 			ip:    "10.0.0.3",
 			token: "expired-token",
-			store: &stubLimiterStore{
-				getConfigByTokenFn: func(_ context.Context, _ string) (*entity.TokenConfig, error) {
-					return nil, nil
-				},
-				addRequestFn: func(_ context.Context, key entity.LimiterKey, _ int64, maxReq, _, _ int) (service.AddRequestResult, error) {
-					assert.Equal(t, "ip:10.0.0.3", key.String())
-					assert.Equal(t, 10, maxReq)
-					return service.AddRequestResult{
-						Allowed:      true,
-						Remaining:    9,
-						ResetSeconds: 60,
-					}, nil
-				},
+			buildStore: func(t *testing.T) service.LimiterStore {
+				return &stubLimiterStore{
+					getConfigByTokenFn: func(_ context.Context, _ string) (*entity.TokenConfig, error) {
+						return nil, nil
+					},
+					addRequestFn: func(_ context.Context, key entity.LimiterKey, _ int64, maxReq, _, _ int) (service.AddRequestResult, error) {
+						assert.Equal(t, "ip:10.0.0.3", key.String())
+						assert.Equal(t, 10, maxReq)
+						return service.AddRequestResult{
+							Allowed:      true,
+							Remaining:    9,
+							ResetSeconds: 60,
+						}, nil
+					},
+				}
 			},
 			wantDecision: &entity.RateLimitDecision{
 				Allowed:      true,
@@ -359,18 +368,20 @@ func TestAllowRequest(t *testing.T) {
 			cfg:   defaultTestConfig(),
 			ip:    "10.0.0.4",
 			token: "",
-			store: &stubLimiterStore{
-				isBlockedFn: func(_ context.Context, key entity.LimiterKey) (service.BlockStatus, error) {
-					assert.Equal(t, "ip:10.0.0.4", key.String())
-					return service.BlockStatus{
-						Blocked:          true,
-						RemainingSeconds: 45,
-					}, nil
-				},
-				addRequestFn: func(_ context.Context, _ entity.LimiterKey, _ int64, _, _, _ int) (service.AddRequestResult, error) {
-					t.Fatal("AddRequest should not be called when key is already blocked")
-					return service.AddRequestResult{}, nil
-				},
+			buildStore: func(t *testing.T) service.LimiterStore {
+				return &stubLimiterStore{
+					isBlockedFn: func(_ context.Context, key entity.LimiterKey) (service.BlockStatus, error) {
+						assert.Equal(t, "ip:10.0.0.4", key.String())
+						return service.BlockStatus{
+							Blocked:          true,
+							RemainingSeconds: 45,
+						}, nil
+					},
+					addRequestFn: func(_ context.Context, _ entity.LimiterKey, _ int64, _, _, _ int) (service.AddRequestResult, error) {
+						t.Fatal("AddRequest should not be called when key is already blocked")
+						return service.AddRequestResult{}, nil
+					},
+				}
 			},
 			wantDecision: &entity.RateLimitDecision{
 				Allowed:           false,
@@ -386,19 +397,21 @@ func TestAllowRequest(t *testing.T) {
 			cfg:   defaultTestConfig(),
 			ip:    "10.0.0.5",
 			token: "",
-			store: &stubLimiterStore{
-				addRequestFn: func(_ context.Context, _ entity.LimiterKey, _ int64, _, _, _ int) (service.AddRequestResult, error) {
-					return service.AddRequestResult{
-						Allowed:           false,
-						Remaining:         0,
-						ResetSeconds:      300,
-						RetryAfterSeconds: 300,
-					}, nil
-				},
-				blockFn: func(_ context.Context, _ entity.LimiterKey, _ int) error {
-					t.Fatal("Block should not be called again when atomic store already returned RetryAfterSeconds")
-					return nil
-				},
+			buildStore: func(t *testing.T) service.LimiterStore {
+				return &stubLimiterStore{
+					addRequestFn: func(_ context.Context, _ entity.LimiterKey, _ int64, _, _, _ int) (service.AddRequestResult, error) {
+						return service.AddRequestResult{
+							Allowed:           false,
+							Remaining:         0,
+							ResetSeconds:      300,
+							RetryAfterSeconds: 300,
+						}, nil
+					},
+					blockFn: func(_ context.Context, _ entity.LimiterKey, _ int) error {
+						t.Fatal("Block should not be called again when atomic store already returned RetryAfterSeconds")
+						return nil
+					},
+				}
 			},
 			wantDecision: &entity.RateLimitDecision{
 				Allowed:           false,
@@ -414,21 +427,23 @@ func TestAllowRequest(t *testing.T) {
 			cfg:   defaultTestConfig(),
 			ip:    "10.0.0.6",
 			token: "secret-token-value",
-			store: &stubLimiterStore{
-				getConfigByTokenFn: func(_ context.Context, _ string) (*entity.TokenConfig, error) {
-					return tokenCfg, nil
-				},
-				isBlockedFn: func(_ context.Context, key entity.LimiterKey) (service.BlockStatus, error) {
-					if key.Prefix == entity.KeyPrefixIP {
-						return service.BlockStatus{Blocked: true, RemainingSeconds: 120}, nil
-					}
-					return service.BlockStatus{}, nil
-				},
-				addRequestFn: func(_ context.Context, key entity.LimiterKey, _ int64, maxReq, _, _ int) (service.AddRequestResult, error) {
-					assert.Equal(t, "token:secret-token-value", key.String())
-					assert.Equal(t, 100, maxReq)
-					return service.AddRequestResult{Allowed: true, Remaining: 99, ResetSeconds: 30}, nil
-				},
+			buildStore: func(t *testing.T) service.LimiterStore {
+				return &stubLimiterStore{
+					getConfigByTokenFn: func(_ context.Context, _ string) (*entity.TokenConfig, error) {
+						return tokenCfg, nil
+					},
+					isBlockedFn: func(_ context.Context, key entity.LimiterKey) (service.BlockStatus, error) {
+						if key.Prefix == entity.KeyPrefixIP {
+							return service.BlockStatus{Blocked: true, RemainingSeconds: 120}, nil
+						}
+						return service.BlockStatus{}, nil
+					},
+					addRequestFn: func(_ context.Context, key entity.LimiterKey, _ int64, maxReq, _, _ int) (service.AddRequestResult, error) {
+						assert.Equal(t, "token:secret-token-value", key.String())
+						assert.Equal(t, 100, maxReq)
+						return service.AddRequestResult{Allowed: true, Remaining: 99, ResetSeconds: 30}, nil
+					},
+				}
 			},
 			wantDecision: &entity.RateLimitDecision{
 				Allowed:      true,
@@ -442,18 +457,20 @@ func TestAllowRequest(t *testing.T) {
 			cfg:   defaultTestConfig(),
 			ip:    "10.0.0.7",
 			token: "expired-token",
-			store: &stubLimiterStore{
-				getConfigByTokenFn: func(_ context.Context, _ string) (*entity.TokenConfig, error) {
-					return nil, nil
-				},
-				isBlockedFn: func(_ context.Context, key entity.LimiterKey) (service.BlockStatus, error) {
-					assert.Equal(t, "ip:10.0.0.7", key.String())
-					return service.BlockStatus{Blocked: true, RemainingSeconds: 75}, nil
-				},
-				addRequestFn: func(_ context.Context, _ entity.LimiterKey, _ int64, _, _, _ int) (service.AddRequestResult, error) {
-					t.Fatal("AddRequest should not be called when fallback IP is blocked")
-					return service.AddRequestResult{}, nil
-				},
+			buildStore: func(t *testing.T) service.LimiterStore {
+				return &stubLimiterStore{
+					getConfigByTokenFn: func(_ context.Context, _ string) (*entity.TokenConfig, error) {
+						return nil, nil
+					},
+					isBlockedFn: func(_ context.Context, key entity.LimiterKey) (service.BlockStatus, error) {
+						assert.Equal(t, "ip:10.0.0.7", key.String())
+						return service.BlockStatus{Blocked: true, RemainingSeconds: 75}, nil
+					},
+					addRequestFn: func(_ context.Context, _ entity.LimiterKey, _ int64, _, _, _ int) (service.AddRequestResult, error) {
+						t.Fatal("AddRequest should not be called when fallback IP is blocked")
+						return service.AddRequestResult{}, nil
+					},
+				}
 			},
 			wantDecision: &entity.RateLimitDecision{
 				Allowed:           false,
@@ -469,18 +486,20 @@ func TestAllowRequest(t *testing.T) {
 			cfg:   defaultTestConfig(),
 			ip:    "10.0.0.8",
 			token: "secret-token-value",
-			store: &stubLimiterStore{
-				getConfigByTokenFn: func(_ context.Context, _ string) (*entity.TokenConfig, error) {
-					return tokenCfg, nil
-				},
-				isBlockedFn: func(_ context.Context, key entity.LimiterKey) (service.BlockStatus, error) {
-					assert.Equal(t, "token:secret-token-value", key.String())
-					return service.BlockStatus{Blocked: true, RemainingSeconds: 50}, nil
-				},
-				addRequestFn: func(_ context.Context, _ entity.LimiterKey, _ int64, _, _, _ int) (service.AddRequestResult, error) {
-					t.Fatal("AddRequest should not be called when token is blocked")
-					return service.AddRequestResult{}, nil
-				},
+			buildStore: func(t *testing.T) service.LimiterStore {
+				return &stubLimiterStore{
+					getConfigByTokenFn: func(_ context.Context, _ string) (*entity.TokenConfig, error) {
+						return tokenCfg, nil
+					},
+					isBlockedFn: func(_ context.Context, key entity.LimiterKey) (service.BlockStatus, error) {
+						assert.Equal(t, "token:secret-token-value", key.String())
+						return service.BlockStatus{Blocked: true, RemainingSeconds: 50}, nil
+					},
+					addRequestFn: func(_ context.Context, _ entity.LimiterKey, _ int64, _, _, _ int) (service.AddRequestResult, error) {
+						t.Fatal("AddRequest should not be called when token is blocked")
+						return service.AddRequestResult{}, nil
+					},
+				}
 			},
 			wantDecision: &entity.RateLimitDecision{
 				Allowed:           false,
@@ -496,19 +515,21 @@ func TestAllowRequest(t *testing.T) {
 			cfg:   defaultTestConfig(),
 			ip:    "10.0.0.14",
 			token: "",
-			store: &stubLimiterStore{
-				isBlockedFn: func(_ context.Context, _ entity.LimiterKey) (service.BlockStatus, error) {
-					return service.BlockStatus{Blocked: true, RemainingSeconds: 0}, nil
-				},
-				addRequestFn: func(_ context.Context, key entity.LimiterKey, _ int64, _, _, blockSec int) (service.AddRequestResult, error) {
-					assert.Equal(t, "ip:10.0.0.14", key.String())
-					return service.AddRequestResult{
-						Allowed:           false,
-						Remaining:         0,
-						ResetSeconds:      int64(blockSec),
-						RetryAfterSeconds: blockSec,
-					}, nil
-				},
+			buildStore: func(t *testing.T) service.LimiterStore {
+				return &stubLimiterStore{
+					isBlockedFn: func(_ context.Context, _ entity.LimiterKey) (service.BlockStatus, error) {
+						return service.BlockStatus{Blocked: true, RemainingSeconds: 0}, nil
+					},
+					addRequestFn: func(_ context.Context, key entity.LimiterKey, _ int64, _, _, blockSec int) (service.AddRequestResult, error) {
+						assert.Equal(t, "ip:10.0.0.14", key.String())
+						return service.AddRequestResult{
+							Allowed:           false,
+							Remaining:         0,
+							ResetSeconds:      int64(blockSec),
+							RetryAfterSeconds: blockSec,
+						}, nil
+					},
+				}
 			},
 			wantDecision: &entity.RateLimitDecision{
 				Allowed:           false,
@@ -529,13 +550,15 @@ func TestAllowRequest(t *testing.T) {
 			},
 			ip:    "  10.0.0.15  ",
 			token: "",
-			store: &stubLimiterStore{
-				addRequestFn: func(_ context.Context, key entity.LimiterKey, _ int64, maxReq, _, blockSec int) (service.AddRequestResult, error) {
-					assert.Equal(t, "ip:10.0.0.15", key.String())
-					assert.Equal(t, 1, maxReq)
-					assert.Equal(t, 0, blockSec)
-					return service.AddRequestResult{Allowed: true, Remaining: 0, ResetSeconds: 10}, nil
-				},
+			buildStore: func(t *testing.T) service.LimiterStore {
+				return &stubLimiterStore{
+					addRequestFn: func(_ context.Context, key entity.LimiterKey, _ int64, maxReq, _, blockSec int) (service.AddRequestResult, error) {
+						assert.Equal(t, "ip:10.0.0.15", key.String())
+						assert.Equal(t, 1, maxReq)
+						assert.Equal(t, 0, blockSec)
+						return service.AddRequestResult{Allowed: true, Remaining: 0, ResetSeconds: 10}, nil
+					},
+				}
 			},
 			wantDecision: &entity.RateLimitDecision{
 				Allowed:      true,
@@ -554,14 +577,16 @@ func TestAllowRequest(t *testing.T) {
 			},
 			ip:    "10.0.0.16",
 			token: "",
-			store: &stubLimiterStore{
-				addRequestFn: func(_ context.Context, _ entity.LimiterKey, _ int64, _, _, _ int) (service.AddRequestResult, error) {
-					return service.AddRequestResult{Allowed: false, ResetSeconds: 7, RetryAfterSeconds: 0}, nil
-				},
-				blockFn: func(_ context.Context, _ entity.LimiterKey, _ int) error {
-					t.Fatal("Block must not be called when BlockedDurationSeconds is zero")
-					return nil
-				},
+			buildStore: func(t *testing.T) service.LimiterStore {
+				return &stubLimiterStore{
+					addRequestFn: func(_ context.Context, _ entity.LimiterKey, _ int64, _, _, _ int) (service.AddRequestResult, error) {
+						return service.AddRequestResult{Allowed: false, ResetSeconds: 7, RetryAfterSeconds: 0}, nil
+					},
+					blockFn: func(_ context.Context, _ entity.LimiterKey, _ int) error {
+						t.Fatal("Block must not be called when BlockedDurationSeconds is zero")
+						return nil
+					},
+				}
 			},
 			wantDecision: &entity.RateLimitDecision{
 				Allowed:           false,
@@ -577,18 +602,20 @@ func TestAllowRequest(t *testing.T) {
 			cfg:   defaultTestConfig(),
 			ip:    "10.0.0.17",
 			token: "secret-token-value",
-			store: &stubLimiterStore{
-				getConfigByTokenFn: func(_ context.Context, _ string) (*entity.TokenConfig, error) {
-					return tokenCfg, nil
-				},
-				addRequestFn: func(_ context.Context, _ entity.LimiterKey, _ int64, _, _, _ int) (service.AddRequestResult, error) {
-					return service.AddRequestResult{Allowed: false, ResetSeconds: 30, RetryAfterSeconds: 0}, nil
-				},
-				blockFn: func(_ context.Context, key entity.LimiterKey, durationSec int) error {
-					assert.Equal(t, "token:secret-token-value", key.String())
-					assert.Equal(t, 180, durationSec)
-					return nil
-				},
+			buildStore: func(t *testing.T) service.LimiterStore {
+				return &stubLimiterStore{
+					getConfigByTokenFn: func(_ context.Context, _ string) (*entity.TokenConfig, error) {
+						return tokenCfg, nil
+					},
+					addRequestFn: func(_ context.Context, _ entity.LimiterKey, _ int64, _, _, _ int) (service.AddRequestResult, error) {
+						return service.AddRequestResult{Allowed: false, ResetSeconds: 30, RetryAfterSeconds: 0}, nil
+					},
+					blockFn: func(_ context.Context, key entity.LimiterKey, durationSec int) error {
+						assert.Equal(t, "token:secret-token-value", key.String())
+						assert.Equal(t, 180, durationSec)
+						return nil
+					},
+				}
 			},
 			wantDecision: &entity.RateLimitDecision{
 				Allowed:           false,
@@ -667,7 +694,11 @@ func TestAllowRequest(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			uc := NewRateLimiterUseCase(tc.store, tc.cfg, discardLogger())
+			store := tc.store
+			if tc.buildStore != nil {
+				store = tc.buildStore(t)
+			}
+			uc := NewRateLimiterUseCase(store, tc.cfg, discardLogger())
 
 			decision, err := uc.AllowRequest(context.Background(), tc.ip, tc.token, now)
 			if tc.wantErrTarget != nil {
@@ -834,6 +865,7 @@ func TestIsBlocked(t *testing.T) {
 	tests := []struct {
 		name            string
 		store           service.LimiterStore
+		buildStore      func(t *testing.T) service.LimiterStore
 		wantBlocked     bool
 		wantRemaining   int
 		wantErrTarget   error
@@ -841,11 +873,13 @@ func TestIsBlocked(t *testing.T) {
 	}{
 		{
 			name: "returns blocked status and remaining seconds",
-			store: &stubLimiterStore{
-				isBlockedFn: func(_ context.Context, gotKey entity.LimiterKey) (service.BlockStatus, error) {
-					assert.Equal(t, key, gotKey)
-					return service.BlockStatus{Blocked: true, RemainingSeconds: 25}, nil
-				},
+			buildStore: func(t *testing.T) service.LimiterStore {
+				return &stubLimiterStore{
+					isBlockedFn: func(_ context.Context, gotKey entity.LimiterKey) (service.BlockStatus, error) {
+						assert.Equal(t, key, gotKey)
+						return service.BlockStatus{Blocked: true, RemainingSeconds: 25}, nil
+					},
+				}
 			},
 			wantBlocked:   true,
 			wantRemaining: 25,
@@ -902,6 +936,9 @@ func TestIsBlocked(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var gotCtx context.Context
 			store := tc.store
+			if tc.buildStore != nil {
+				store = tc.buildStore(t)
+			}
 			if stub, ok := store.(*stubLimiterStore); ok {
 				origFn := stub.isBlockedFn
 				store = &stubLimiterStore{

@@ -3,8 +3,6 @@ package usecase_test
 import (
 	"context"
 	"fmt"
-	"io"
-	"log/slog"
 	"os"
 	"sync/atomic"
 	"testing"
@@ -105,10 +103,12 @@ func runAllowRequestParallel(b *testing.B, uc usecase.RateLimiterUseCase, ips []
 			idx := counter.Add(1) % poolLen
 			decision, err := uc.AllowRequest(ctx, ips[idx], "", now)
 			if err != nil {
-				b.Fatalf("AllowRequest failed: %v", err)
+				b.Errorf("AllowRequest failed: %v", err)
+				return
 			}
 			if !decision.Allowed {
-				b.Fatalf("expected request to be allowed")
+				b.Errorf("expected request to be allowed")
+				return
 			}
 		}
 	})
@@ -121,7 +121,7 @@ func runAllowRequestParallel(b *testing.B, uc usecase.RateLimiterUseCase, ips []
 // (e.g. "localhost:6379") to benchmark against a live Redis server.
 func BenchmarkAllowRequest(b *testing.B) {
 	ips := newBenchmarkIPPool(benchIPPoolSize)
-	discardLogger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	discardLogger := newQuietLogger()
 	cfg := usecase.RateLimiterConfig{
 		IPMaxRequests:       benchMaxRequests,
 		IPTimeWindowSec:     benchTimeWindowSec,
