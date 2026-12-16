@@ -29,6 +29,7 @@ type rateLimitMiddleware struct {
 	limiter    RequestLimiter
 	failOpen   func() bool
 	trustProxy bool
+	now        func() time.Time
 	logger     *slog.Logger
 }
 
@@ -40,6 +41,16 @@ type Option func(*rateLimitMiddleware)
 func WithTrustProxy(trust bool) Option {
 	return func(m *rateLimitMiddleware) {
 		m.trustProxy = trust
+	}
+}
+
+// WithClock overrides the clock used to timestamp rate-limit evaluations.
+// A nil function is ignored, keeping time.Now.
+func WithClock(now func() time.Time) Option {
+	return func(m *rateLimitMiddleware) {
+		if now != nil {
+			m.now = now
+		}
 	}
 }
 
@@ -62,6 +73,7 @@ func NewRateLimitMiddlewareWithPolicy(limiter RequestLimiter, failOpen func() bo
 		limiter:    limiter,
 		failOpen:   failOpen,
 		trustProxy: true,
+		now:        time.Now,
 		logger:     logger,
 	}
 	for _, opt := range opts {
@@ -79,7 +91,7 @@ func (m *rateLimitMiddleware) Handle(next http.Handler) http.Handler {
 		token := r.Header.Get(apiKeyHeader)
 		hasToken := entity.NormalizeTokenID(token) != ""
 
-		decision, err := m.limiter.AllowRequest(r.Context(), ip, token, time.Now())
+		decision, err := m.limiter.AllowRequest(r.Context(), ip, token, m.now())
 		if err != nil {
 			m.handleEvaluationFailure(w, r, next, ip, hasToken, "rate limit evaluation failed", err)
 			return

@@ -61,12 +61,12 @@ func TestBuildDependencies(t *testing.T) {
 		deps, err := BuildDependencies(cfg, nil)
 		require.NoError(t, err)
 		require.NotNil(t, deps)
+		t.Cleanup(func() { assert.NoError(t, deps.Close()) })
 		assert.NotNil(t, deps.GetHealthHandler)
 		assert.NotNil(t, deps.GetPingHandler)
 		assert.NotNil(t, deps.CreateAPIKeyHandler)
 		assert.NotNil(t, deps.PlaygroundHandler)
 		assert.NotNil(t, deps.RateLimitMiddleware)
-		assert.NoError(t, deps.Close())
 
 		req := httptest.NewRequest(http.MethodPost, "/api-key", strings.NewReader(`{"time_window":5,"max_requests":3,"blocked_duration":10,"token_ttl":0}`))
 		rec := httptest.NewRecorder()
@@ -74,10 +74,27 @@ func TestBuildDependencies(t *testing.T) {
 		assert.Equal(t, http.StatusCreated, rec.Code)
 	})
 
-	t.Run("builds dependencies with redis storage and closes client", func(t *testing.T) {
-		mr, err := miniredis.Run()
+	t.Run("supports WithClock option and ignores nil options or nil clock", func(t *testing.T) {
+		cfg := baseConfig(config.StorageTypeMemory)
+		fixedNow := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+
+		deps, err := BuildDependencies(cfg, nil, nil, WithClock(nil), WithClock(func() time.Time { return fixedNow }))
 		require.NoError(t, err)
-		defer mr.Close()
+		require.NotNil(t, deps)
+		t.Cleanup(func() { assert.NoError(t, deps.Close()) })
+
+		next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusOK)
+		})
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "/protected", nil)
+		req.RemoteAddr = "192.0.2.10:1234"
+		deps.RateLimitMiddleware.Handle(next).ServeHTTP(rec, req)
+		assert.Equal(t, http.StatusOK, rec.Code)
+	})
+
+	t.Run("builds dependencies with redis storage and closes client", func(t *testing.T) {
+		mr := miniredis.RunT(t)
 
 		var logBuf bytes.Buffer
 		logger := slog.New(slog.NewTextHandler(&logBuf, nil))
@@ -362,7 +379,7 @@ func TestStoreBuildersAndVerifyRedisConnection(t *testing.T) {
 	discard := slog.New(slog.NewTextHandler(io.Discard, nil))
 
 	t.Run("buildInMemoryStore propagates unsupported algorithm error", func(t *testing.T) {
-		store, closer, err := buildInMemoryStore(service.Algorithm("invalid"), discard)
+		store, closer, err := buildInMemoryStore(service.Algorithm("invalid"), nil, discard)
 		require.ErrorContains(t, err, "unsupported rate-limit algorithm")
 		assert.Nil(t, store)
 		assert.Nil(t, closer)

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Berchon/rate-limiter/internal/business/entity"
+	"github.com/Berchon/rate-limiter/internal/business/service"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -52,6 +53,15 @@ func TestNewInMemoryStore(t *testing.T) {
 	fallbackStore := newInMemoryStoreWithClock(nil)
 	require.NotNil(t, fallbackStore)
 	assert.False(t, fallbackStore.currentTime().IsZero())
+
+	fixedTime := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	customClockStore, err := NewInMemoryStoreWithAlgorithm(service.AlgorithmFixedWindow, WithClock(func() time.Time { return fixedTime }))
+	require.NoError(t, err)
+	assert.Equal(t, fixedTime, customClockStore.currentTime())
+
+	nilClockStore, err := NewInMemoryStoreWithAlgorithm(service.AlgorithmFixedWindow, WithClock(nil))
+	require.NoError(t, err)
+	assert.False(t, nilClockStore.currentTime().IsZero())
 }
 
 func TestInMemoryStore_TokenConfig_LifecycleAndLazyExpiration(t *testing.T) {
