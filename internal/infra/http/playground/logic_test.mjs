@@ -9,6 +9,7 @@ import {
   computeQuotaUsage,
   computeTimerHop,
   escapePosixSingleQuoted,
+  formatEnvVersionBadge,
   isTokenExpired,
   parseOptionalNumber,
   readRateLimitHeaders,
@@ -226,7 +227,11 @@ test("classifyHttpStatus and summarizeStream count and filter entries accurately
   assert.equal(only429.visible[0].status, 429);
 });
 
-test("sanitizeTokenInput, isTokenExpired, and clampBurstCount handle edge cases", () => {
+test("sanitizeTokenInput, isTokenExpired, clampBurstCount, and formatEnvVersionBadge handle edge cases", () => {
+  assert.equal(formatEnvVersionBadge("staging", "v1.1.0"), "staging · v1.1.0");
+  assert.equal(formatEnvVersionBadge("local", ""), "local");
+  assert.equal(formatEnvVersionBadge("", "dev"), "dev");
+  assert.equal(formatEnvVersionBadge("", "  "), "");
   assert.equal(sanitizeTokenInput("  tok-1\r\n "), "tok-1");
   assert.equal(sanitizeTokenInput(null), "");
 

@@ -161,6 +161,8 @@ func wireHTTPDependencies(runtime *usecase.RuntimeConfig, rateLimiterUC usecase.
 		GetPingHandler:      handler.NewGetPingHandler(logger),
 		CreateAPIKeyHandler: handler.NewCreateAPIKeyHandler(rateLimiterUC, logger),
 		PlaygroundHandler: handler.NewPlaygroundHandler(handler.PlaygroundConfig{
+			Environment:             cfg.AppEnv,
+			Version:                 cfg.AppVersion,
 			StorageType:             cfg.StorageType,
 			RateLimitAlgorithm:      string(snapshot.Algorithm),
 			FailOpen:                snapshot.FailOpen,

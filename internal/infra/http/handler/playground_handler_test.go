@@ -168,6 +168,8 @@ func TestPlaygroundHandler_Handle(t *testing.T) {
 
 	t.Run("serves runtime config as JSON with no-store Cache-Control", func(t *testing.T) {
 		cfg := PlaygroundConfig{
+			Environment:             "staging",
+			Version:                 "v1.1.0",
 			StorageType:             "redis",
 			RateLimitAlgorithm:      "sliding_window",
 			FailOpen:                true,

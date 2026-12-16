@@ -29,8 +29,13 @@ const (
 	AlgorithmSlidingWindow = string(service.AlgorithmSlidingWindow)
 )
 
+// BuildVersion holds the application release version injected at build time via -ldflags.
+var BuildVersion = "dev"
+
 // Config holds the application runtime configuration.
 type Config struct {
+	AppEnv                  string        `mapstructure:"APP_ENV"`
+	AppVersion              string        `mapstructure:"APP_VERSION"`
 	Port                    string        `mapstructure:"PORT"`
 	StorageType             string        `mapstructure:"STORAGE_TYPE"`
 	RateLimitAlgorithm      string        `mapstructure:"RATE_LIMIT_ALGORITHM"`
@@ -69,6 +74,7 @@ func LoadConfigWithLogger(logger *slog.Logger) (*Config, error) {
 	}
 
 	cfg.normalize()
+	cfg.applyMetadataDefaults()
 
 	if err := cfg.Validate(); err != nil {
 		return nil, err
@@ -103,6 +109,8 @@ func (c Config) LogValue() slog.Value {
 
 func (c Config) logAttrs() []slog.Attr {
 	return []slog.Attr{
+		slog.String("app_env", c.AppEnv),
+		slog.String("app_version", c.AppVersion),
 		slog.String("port", c.Port),
 		slog.String("storage_type", c.StorageType),
 		slog.String("rate_limit_algorithm", c.RateLimitAlgorithm),
@@ -160,6 +168,8 @@ func loadDotEnv(logger *slog.Logger) {
 
 func newConfigViper() *viper.Viper {
 	v := viper.New()
+	v.SetDefault("APP_ENV", "local")
+	v.SetDefault("APP_VERSION", BuildVersion)
 	v.SetDefault("PORT", "8080")
 	v.SetDefault("STORAGE_TYPE", StorageTypeRedis)
 	v.SetDefault("RATE_LIMIT_ALGORITHM", AlgorithmFixedWindow)
@@ -181,10 +191,24 @@ func newConfigViper() *viper.Viper {
 }
 
 func (c *Config) normalize() {
+	c.AppEnv = strings.ToLower(strings.TrimSpace(c.AppEnv))
+	c.AppVersion = strings.TrimSpace(c.AppVersion)
 	c.Port = strings.TrimSpace(c.Port)
 	c.StorageType = strings.ToLower(strings.TrimSpace(c.StorageType))
 	c.RateLimitAlgorithm = strings.ToLower(strings.TrimSpace(c.RateLimitAlgorithm))
 	c.RedisURL = strings.TrimSpace(c.RedisURL)
+}
+
+func (c *Config) applyMetadataDefaults() {
+	if c.AppEnv == "" {
+		c.AppEnv = "local"
+	}
+	if c.AppVersion == "" {
+		c.AppVersion = strings.TrimSpace(BuildVersion)
+		if c.AppVersion == "" {
+			c.AppVersion = "dev"
+		}
+	}
 }
 
 func logLoadedConfig(logger *slog.Logger, cfg *Config) {

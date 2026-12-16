@@ -8,6 +8,13 @@ export function sanitizeTokenInput(token) {
   return String(token || "").replace(/[\r\n]+/g, "").trim();
 }
 
+export function formatEnvVersionBadge(environment, version) {
+  return [environment, version]
+    .map((v) => String(v || "").trim())
+    .filter(Boolean)
+    .join(" · ");
+}
+
 export function isTokenExpired(knownToken, nowMs) {
   return Boolean(knownToken && Number.isFinite(knownToken.expiresAtMs) && knownToken.expiresAtMs <= nowMs);
 }

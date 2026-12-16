@@ -5,6 +5,7 @@ import {
   clampBurstCount,
   classifyHttpStatus,
   computeTimerHop,
+  formatEnvVersionBadge,
   isTokenExpired,
   parseOptionalNumber,
   readRateLimitHeaders,
@@ -78,6 +79,12 @@ async function checkHealth() {
 }
 
 function renderRuntimeConfig(cfg) {
+  if (el.envVersionBadge) {
+    const badgeText = formatEnvVersionBadge(cfg.environment, cfg.version);
+    el.envVersionBadge.textContent = badgeText;
+    el.envVersionBadge.hidden = badgeText === "";
+  }
+
   state.tokenLimitingEnabled = Boolean(cfg.enable_token_limiting);
   state.trustProxy = cfg.trust_proxy !== false;
   state.ipMaxConfigured = Number(cfg.rate_by_ip_max_requests) || 0;
