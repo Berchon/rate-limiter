@@ -44,25 +44,29 @@
     </header>
 
     <section class="runtime-strip" aria-label="Runtime Configuration">
-      <div class="runtime-chip">
-        <span class="chip-label">Storage Backend<button class="help-tip" type="button" data-tip="chip-storage" aria-label="Help: storage backend">?</button></span>
-        <span id="cfg-storage" class="chip-value tabular">—</span>
+      <div class="runtime-chip runtime-chip-editable" data-rc-step="0" title="Click to edit IP limits">
+        <span class="chip-label">IP Rate Limit<button class="help-tip" type="button" data-tip="chip-ip-limit" aria-label="Help: IP rate limit">?</button></span>
+        <span id="cfg-ip-limit" class="chip-value tabular">—</span>
       </div>
-      <div class="runtime-chip">
+      <div class="runtime-chip runtime-chip-editable" data-rc-step="1" title="Click to edit token policy">
+        <span class="chip-label">Token Limiting<button class="help-tip" type="button" data-tip="chip-token-limiting" aria-label="Help: token limiting">?</button></span>
+        <span id="cfg-token-limiting" class="chip-value tabular">—</span>
+      </div>
+      <div class="runtime-chip runtime-chip-editable" data-rc-step="2" title="Click to edit failure policy">
+        <span class="chip-label">Failure Policy<button class="help-tip" type="button" data-tip="chip-fail-policy" aria-label="Help: failure policy">?</button></span>
+        <span id="cfg-fail-policy" class="chip-value tabular">—</span>
+      </div>
+      <div class="runtime-chip runtime-chip-editable" data-rc-step="2" title="Click to edit proxy trust">
+        <span class="chip-label">Proxy Trust<button class="help-tip" type="button" data-tip="chip-trust-proxy" aria-label="Help: proxy trust">?</button></span>
+        <span id="cfg-trust-proxy" class="chip-value tabular">—</span>
+      </div>
+      <div class="runtime-chip runtime-chip-editable" data-rc-step="3" title="Click to edit algorithm">
         <span class="chip-label">Algorithm<button class="help-tip" type="button" data-tip="chip-algorithm" aria-label="Help: algorithm">?</button></span>
         <span id="cfg-algorithm" class="chip-value tabular">—</span>
       </div>
       <div class="runtime-chip">
-        <span class="chip-label">Failure Policy<button class="help-tip" type="button" data-tip="chip-fail-policy" aria-label="Help: failure policy">?</button></span>
-        <span id="cfg-fail-policy" class="chip-value tabular">—</span>
-      </div>
-      <div class="runtime-chip">
-        <span class="chip-label">IP Rate Limit<button class="help-tip" type="button" data-tip="chip-ip-limit" aria-label="Help: IP rate limit">?</button></span>
-        <span id="cfg-ip-limit" class="chip-value tabular">—</span>
-      </div>
-      <div class="runtime-chip">
-        <span class="chip-label">Token Limiting<button class="help-tip" type="button" data-tip="chip-token-limiting" aria-label="Help: token limiting">?</button></span>
-        <span id="cfg-token-limiting" class="chip-value tabular">—</span>
+        <span class="chip-label">Storage Backend<button class="help-tip" type="button" data-tip="chip-storage" aria-label="Help: storage backend">?</button></span>
+        <span id="cfg-storage" class="chip-value tabular">—</span>
       </div>
     </section>
 
@@ -76,94 +80,153 @@
           </div>
         </div>
 
-        <article class="card">
-          <div class="card-header">
+        <article id="rc-card" class="card rc-card">
+          <div class="card-header rc-card-header">
             <div class="card-title-group">
               <span class="step-tag">00</span>
               <h2>Runtime Configuration</h2>
               <button class="help-tip" type="button" data-tip="card-runtime-config" aria-label="Help: runtime configuration">?</button>
             </div>
-            <span class="endpoint-badge"><span class="method-put">PUT</span> /playground/config</span>
+            <div class="rc-header-actions">
+              <span class="endpoint-badge"><span class="method-put">PUT</span> /playground/config</span>
+              <button id="rc-toggle" class="btn btn-ghost btn-sm" type="button" aria-expanded="false" aria-controls="rc-body">Edit Settings</button>
+            </div>
           </div>
 
-          <ol class="stepper" aria-label="Configuration steps">
-            <li><button class="stepper-btn stepper-active" type="button"><span class="stepper-num">1</span><span class="stepper-title">IP Limits</span></button></li>
-            <li><button class="stepper-btn" type="button"><span class="stepper-num">2</span><span class="stepper-title">Token Policy</span></button></li>
-            <li><button class="stepper-btn" type="button"><span class="stepper-num">3</span><span class="stepper-title">Resilience</span></button></li>
-            <li><button class="stepper-btn" type="button"><span class="stepper-num">4</span><span class="stepper-title">Algorithm</span></button></li>
-          </ol>
+          <div id="rc-body" class="rc-body" hidden>
+            <ol class="stepper" role="tablist" aria-label="Configuration sections">
+              <li role="presentation"><button class="stepper-btn stepper-active" type="button" role="tab" aria-selected="true"><span class="stepper-num">1</span><span class="stepper-title">IP Limits</span></button></li>
+              <li role="presentation"><button class="stepper-btn" type="button" role="tab" aria-selected="false"><span class="stepper-num">2</span><span class="stepper-title">Token Policy</span></button></li>
+              <li role="presentation"><button class="stepper-btn" type="button" role="tab" aria-selected="false"><span class="stepper-num">3</span><span class="stepper-title">Resilience</span></button></li>
+              <li role="presentation"><button class="stepper-btn" type="button" role="tab" aria-selected="false"><span class="stepper-num">4</span><span class="stepper-title">Algorithm</span></button></li>
+            </ol>
 
-          <form id="runtime-form" novalidate>
-            <section class="rc-panel form-grid" aria-label="Step 1: IP limits">
-              <div class="field">
-                <span class="field-label"><label for="rc-ip-window">Time Window (s)</label><button class="help-tip" type="button" data-tip="param-ip-window" aria-label="Help: IP time window">?</button></span>
-                <input id="rc-ip-window" class="tabular" type="number" min="1" step="1" inputmode="numeric">
-              </div>
-              <div class="field">
-                <span class="field-label"><label for="rc-ip-max">Max Requests</label><button class="help-tip" type="button" data-tip="param-ip-max" aria-label="Help: IP max requests">?</button></span>
-                <input id="rc-ip-max" class="tabular" type="number" min="1" step="1" inputmode="numeric">
-              </div>
-              <div class="field full-width">
-                <span class="field-label"><label for="rc-ip-blocked">Blocked Duration (s)</label><button class="help-tip" type="button" data-tip="param-ip-blocked" aria-label="Help: IP blocked duration">?</button></span>
-                <input id="rc-ip-blocked" class="tabular" type="number" min="1" step="1" inputmode="numeric">
-              </div>
-            </section>
-
-            <section class="rc-panel form-grid" aria-label="Step 2: token policy" hidden>
-              <div class="field full-width rc-switch-row">
-                <label class="switch-control">
-                  <input id="rc-token-limiting" type="checkbox">
-                  <span class="switch-track"><span class="switch-thumb"></span></span>
-                  <span class="switch-label">Honor <code>API_KEY</code> limits</span>
-                </label>
-                <button class="help-tip" type="button" data-tip="param-token-limiting" aria-label="Help: token limiting">?</button>
-              </div>
-              <div class="field full-width">
-                <span class="field-label"><label for="rc-token-ttl">Default Token TTL (s)</label><button class="help-tip" type="button" data-tip="param-token-ttl" aria-label="Help: default token TTL">?</button></span>
-                <input id="rc-token-ttl" class="tabular" type="number" min="1" step="1" inputmode="numeric">
-              </div>
-            </section>
-
-            <section class="rc-panel form-grid" aria-label="Step 3: resilience" hidden>
-              <div class="field full-width rc-switch-row">
-                <label class="switch-control">
-                  <input id="rc-fail-open" type="checkbox">
-                  <span class="switch-track"><span class="switch-thumb"></span></span>
-                  <span class="switch-label">Fail-open when storage is down</span>
-                </label>
-                <button class="help-tip" type="button" data-tip="param-fail-open" aria-label="Help: fail-open">?</button>
-              </div>
-              <p class="helper-text full-width">Off means fail-closed: requests receive HTTP 503 while the storage backend is unavailable.</p>
-            </section>
-
-            <section class="rc-panel form-grid" aria-label="Step 4: algorithm" hidden>
-              <div class="field full-width">
-                <span class="field-label">Counting Algorithm<button class="help-tip" type="button" data-tip="param-algorithm" aria-label="Help: algorithm">?</button></span>
-                <div class="segmented" role="group" aria-label="Rate-limit algorithm">
-                  <button class="seg-btn rc-alg-btn" type="button" data-alg="fixed_window">Fixed Window</button>
-                  <button class="seg-btn rc-alg-btn" type="button" data-alg="sliding_window">Sliding Window</button>
+            <form id="runtime-form" novalidate>
+              <section class="rc-panel form-grid" aria-label="IP limits">
+                <div class="field">
+                  <span class="field-label"><label for="rc-ip-window">Time Window (s)</label><button class="help-tip" type="button" data-tip="param-ip-window" aria-label="Help: IP time window">?</button></span>
+                  <input id="rc-ip-window" class="tabular" type="number" min="1" step="1" inputmode="numeric">
                 </div>
+                <div class="field">
+                  <span class="field-label"><label for="rc-ip-max">Max Requests</label><button class="help-tip" type="button" data-tip="param-ip-max" aria-label="Help: IP max requests">?</button></span>
+                  <input id="rc-ip-max" class="tabular" type="number" min="1" step="1" inputmode="numeric">
+                </div>
+                <div class="field full-width">
+                  <span class="field-label"><label for="rc-ip-blocked">Blocked Duration (s)</label><button class="help-tip" type="button" data-tip="param-ip-blocked" aria-label="Help: IP blocked duration">?</button></span>
+                  <input id="rc-ip-blocked" class="tabular" type="number" min="1" step="1" inputmode="numeric">
+                </div>
+              </section>
+
+              <section class="rc-panel form-grid" aria-label="Token policy" hidden>
+                <div class="field full-width rc-switch-row">
+                  <label class="switch-control">
+                    <input id="rc-token-limiting" type="checkbox">
+                    <span class="switch-track"><span class="switch-thumb"></span></span>
+                    <span class="switch-label">Honor <code>API_KEY</code> limits</span>
+                  </label>
+                  <button class="help-tip" type="button" data-tip="param-token-limiting" aria-label="Help: token limiting">?</button>
+                </div>
+                <div class="field full-width">
+                  <span class="field-label"><label for="rc-token-ttl">Default Token TTL (s)</label><button class="help-tip" type="button" data-tip="param-token-ttl" aria-label="Help: default token TTL">?</button></span>
+                  <input id="rc-token-ttl" class="tabular" type="number" min="1" step="1" inputmode="numeric">
+                </div>
+              </section>
+
+              <section class="rc-panel form-grid" aria-label="Resilience and proxy" hidden>
+                <div class="field full-width rc-switch-row">
+                  <label class="switch-control">
+                    <input id="rc-fail-open" type="checkbox">
+                    <span class="switch-track"><span class="switch-thumb"></span></span>
+                    <span class="switch-label">Fail-open when storage is down</span>
+                  </label>
+                  <button class="help-tip" type="button" data-tip="param-fail-open" aria-label="Help: fail-open">?</button>
+                </div>
+                <div class="field full-width rc-switch-row">
+                  <label class="switch-control">
+                    <input id="rc-trust-proxy" type="checkbox">
+                    <span class="switch-track"><span class="switch-thumb"></span></span>
+                    <span class="switch-label">Trust <code>X-Forwarded-For</code> header</span>
+                  </label>
+                  <button class="help-tip" type="button" data-tip="param-trust-proxy" aria-label="Help: trust proxy">?</button>
+                </div>
+                <p class="helper-text full-width">Fail-closed returns HTTP 503 during storage outages. Disabling proxy trust ignores client-supplied X-Forwarded-For headers.</p>
+              </section>
+
+              <section class="rc-panel form-grid" aria-label="Algorithm" hidden>
+                <div class="field full-width">
+                  <span class="field-label">Counting Algorithm<button class="help-tip" type="button" data-tip="param-algorithm" aria-label="Help: algorithm">?</button></span>
+                  <div class="segmented" role="group" aria-label="Rate-limit algorithm">
+                    <button class="seg-btn rc-alg-btn" type="button" data-alg="fixed_window">Fixed Window</button>
+                    <button class="seg-btn rc-alg-btn" type="button" data-alg="sliding_window">Sliding Window</button>
+                  </div>
+                </div>
+                <p id="rc-alg-hint" class="helper-text full-width"></p>
+              </section>
+
+              <ul id="rc-review" class="rc-review" aria-label="Pending changes"></ul>
+
+              <div class="rc-actions">
+                <button id="rc-reset" class="btn btn-ghost btn-sm" type="button">Reset</button>
+                <button id="rc-apply" class="btn btn-accent btn-sm" type="submit" disabled>Apply Configuration</button>
               </div>
-              <p id="rc-alg-hint" class="helper-text full-width"></p>
-            </section>
+            </form>
 
-            <ul id="rc-review" class="rc-review" aria-label="Pending changes"></ul>
-
-            <div class="rc-actions">
-              <button id="rc-back" class="btn btn-ghost btn-sm" type="button">Back</button>
-              <button id="rc-reset" class="btn btn-ghost btn-sm" type="button">Reset</button>
-              <button id="rc-next" class="btn btn-primary btn-sm" type="button">Next</button>
-              <button id="rc-apply" class="btn btn-accent btn-sm" type="submit" hidden>Apply Configuration</button>
-            </div>
-          </form>
-
-          <p id="rc-status" class="helper-text rc-status" role="status" aria-live="polite"></p>
+            <p id="rc-status" class="helper-text rc-status" role="status" aria-live="polite"></p>
+          </div>
         </article>
 
         <article class="card">
           <div class="card-header">
             <div class="card-title-group">
               <span class="step-tag">01</span>
+              <h2>Traffic Simulator</h2>
+              <button class="help-tip" type="button" data-tip="card-simulator" aria-label="Help: traffic simulator">?</button>
+            </div>
+            <span class="endpoint-badge"><span class="method-get">GET</span> /protected</span>
+          </div>
+
+          <div class="simulator-actions">
+            <button id="btn-single" class="btn btn-primary btn-send" type="button">
+              <span>Send Request</span>
+              <kbd class="kbd-hint">Ctrl+↵</kbd>
+            </button>
+
+            <div class="burst-controls">
+              <div class="segmented" role="group" aria-label="Burst execution mode">
+                <button id="mode-seq" class="seg-btn seg-active" type="button" data-mode="sequential">Sequential</button>
+                <button id="mode-conc" class="seg-btn" type="button" data-mode="concurrent">Concurrent</button>
+              </div>
+              <button class="help-tip" type="button" data-tip="burst-mode" aria-label="Help: burst mode">?</button>
+              <label class="burst-count-wrap" aria-label="Burst request count">
+                <span class="burst-x">×</span>
+                <input id="input-burst" class="tabular" type="number" min="1" max="50" value="6">
+              </label>
+              <button class="help-tip" type="button" data-tip="burst-count" aria-label="Help: burst count">?</button>
+              <button id="btn-burst" class="btn btn-accent" type="button">Fire Burst</button>
+            </div>
+          </div>
+
+          <div class="sim-ip-row">
+            <span class="field-label"><label for="input-client-ip">Simulate Client IP (<code>X-Forwarded-For</code>)</label><button class="help-tip" type="button" data-tip="sim-client-ip" aria-label="Help: simulate client IP">?</button></span>
+            <div class="sim-ip-controls">
+              <input id="input-client-ip" class="mono-input" type="text" placeholder="Optional — e.g. 203.0.113.10 (blank uses your real IP)" autocomplete="off" spellcheck="false">
+              <button id="btn-clear-ip" class="btn btn-ghost btn-sm" type="button" disabled>Clear</button>
+            </div>
+          </div>
+
+          <div class="curl-box">
+            <div class="curl-header">
+              <span class="curl-title">Live cURL Equivalent<button class="help-tip" type="button" data-tip="curl-preview" aria-label="Help: cURL equivalent">?</button></span>
+              <button id="btn-copy-curl" class="btn btn-ghost btn-xs" type="button">Copy cURL</button>
+            </div>
+            <pre id="curl-preview" class="curl-code" title="curl -i /protected">curl -i /protected</pre>
+          </div>
+        </article>
+
+        <article class="card">
+          <div class="card-header">
+            <div class="card-title-group">
+              <span class="step-tag">02</span>
               <h2>API Key Studio</h2>
               <button class="help-tip" type="button" data-tip="card-api-key" aria-label="Help: API key studio">?</button>
             </div>
@@ -213,46 +276,6 @@
             </div>
             <input id="input-token" class="mono-input" type="text" placeholder="Generate a token above or paste a custom/invalid key..." autocomplete="off" spellcheck="false">
             <p id="token-meta" class="helper-text" title="Toggle on with a valid token to override IP rate limits.">Toggle on with a valid token to override IP rate limits.</p>
-          </div>
-        </article>
-
-        <article class="card">
-          <div class="card-header">
-            <div class="card-title-group">
-              <span class="step-tag">02</span>
-              <h2>Traffic Simulator</h2>
-              <button class="help-tip" type="button" data-tip="card-simulator" aria-label="Help: traffic simulator">?</button>
-            </div>
-            <span class="endpoint-badge"><span class="method-get">GET</span> /protected</span>
-          </div>
-
-          <div class="simulator-actions">
-            <button id="btn-single" class="btn btn-primary btn-send" type="button">
-              <span>Send Request</span>
-              <kbd class="kbd-hint">Ctrl+↵</kbd>
-            </button>
-
-            <div class="burst-controls">
-              <div class="segmented" role="group" aria-label="Burst execution mode">
-                <button id="mode-seq" class="seg-btn seg-active" type="button" data-mode="sequential">Sequential</button>
-                <button id="mode-conc" class="seg-btn" type="button" data-mode="concurrent">Concurrent</button>
-              </div>
-              <button class="help-tip" type="button" data-tip="burst-mode" aria-label="Help: burst mode">?</button>
-              <label class="burst-count-wrap" aria-label="Burst request count">
-                <span class="burst-x">×</span>
-                <input id="input-burst" class="tabular" type="number" min="1" max="50" value="6">
-              </label>
-              <button class="help-tip" type="button" data-tip="burst-count" aria-label="Help: burst count">?</button>
-              <button id="btn-burst" class="btn btn-accent" type="button">Fire Burst</button>
-            </div>
-          </div>
-
-          <div class="curl-box">
-            <div class="curl-header">
-              <span class="curl-title">Live cURL Equivalent<button class="help-tip" type="button" data-tip="curl-preview" aria-label="Help: cURL equivalent">?</button></span>
-              <button id="btn-copy-curl" class="btn btn-ghost btn-xs" type="button">Copy cURL</button>
-            </div>
-            <pre id="curl-preview" class="curl-code" title="curl -i /protected">curl -i /protected</pre>
           </div>
         </article>
       </section>

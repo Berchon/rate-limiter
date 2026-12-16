@@ -42,7 +42,39 @@ test("buildCurlCommand uses dynamic origin or relative path without localhost ha
     "curl -i -H 'API_KEY: abc'\\''$(rm -rf /)' https://api.example.com/protected"
   );
 
+  assert.equal(
+    buildCurlCommand({ origin: "https://api.example.com", toggleOn: false, token: "", clientIP: "203.0.113.10" }),
+    "curl -i -H 'X-Forwarded-For: 203.0.113.10' https://api.example.com/protected"
+  );
+
+  assert.equal(
+    buildCurlCommand({ origin: "https://api.example.com", toggleOn: true, token: "tok-1", clientIP: "203.0.113.10" }),
+    "curl -i -H 'X-Forwarded-For: 203.0.113.10' -H 'API_KEY: tok-1' https://api.example.com/protected"
+  );
+
   assert.equal(escapePosixSingleQuoted("a'b'c"), "a'\\''b'\\''c");
+  assert.equal(
+    resolveActiveBucketKey({ toggleOn: false, token: "", tokenLimitingEnabled: true, knownToken: null, nowMs: 1000, clientIP: "203.0.113.10", trustProxy: true }),
+    "ip:203.0.113.10"
+  );
+  assert.equal(
+    resolveActiveBucketKey({ toggleOn: false, token: "", tokenLimitingEnabled: true, knownToken: null, nowMs: 1000, clientIP: "203.0.113.10", trustProxy: false }),
+    "ip"
+  );
+  assert.equal(
+    resolveStreamMode({ toggleOn: true, token: "expired-tok", bucket: "ip:203.0.113.10" }),
+    "IP (fallback)"
+  );
+  assert.deepEqual(
+    resolveEffectiveBucket({
+      bucketKey: "token:expired-tok",
+      knownToken: { maxRequests: 10 },
+      ipMaxConfigured: 2,
+      limitHeader: 2,
+      fallbackBucket: "ip:203.0.113.10"
+    }),
+    { bucket: "ip:203.0.113.10", expiredOnServer: true }
+  );
 });
 
 test("resolvePolicyBanner covers IP, token override, empty token, disabled flag, and expired token", () => {

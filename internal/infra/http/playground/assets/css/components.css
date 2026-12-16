@@ -136,6 +136,24 @@
   grid-column: 1 / -1;
 }
 
+.sim-ip-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 12px;
+}
+
+.sim-ip-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sim-ip-controls .mono-input {
+  flex: 1;
+  min-width: 0;
+}
+
 input[type="number"],
 input[type="text"] {
   width: 100%;

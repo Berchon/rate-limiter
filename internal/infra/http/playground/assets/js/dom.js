@@ -6,8 +6,10 @@ export function queryElements() {
     cfgStorage: document.getElementById("cfg-storage"),
     cfgAlgorithm: document.getElementById("cfg-algorithm"),
     cfgFailPolicy: document.getElementById("cfg-fail-policy"),
+    cfgTrustProxy: document.getElementById("cfg-trust-proxy"),
     cfgIpLimit: document.getElementById("cfg-ip-limit"),
     cfgTokenLimiting: document.getElementById("cfg-token-limiting"),
+    editableChips: document.querySelectorAll(".runtime-chip-editable"),
     policyBanner: document.getElementById("policy-banner"),
     policyTitle: document.getElementById("policy-title"),
     policyDesc: document.getElementById("policy-desc"),
@@ -27,6 +29,8 @@ export function queryElements() {
     modeConc: document.getElementById("mode-conc"),
     inputBurst: document.getElementById("input-burst"),
     btnBurst: document.getElementById("btn-burst"),
+    inputClientIp: document.getElementById("input-client-ip"),
+    btnClearIp: document.getElementById("btn-clear-ip"),
     curlPreview: document.getElementById("curl-preview"),
     btnCopyCurl: document.getElementById("btn-copy-curl"),
     quotaSummary: document.getElementById("quota-summary"),
@@ -53,11 +57,12 @@ export function queryElements() {
 
 function queryRuntimeConfigElements() {
   return {
+    rcCard: document.getElementById("rc-card"),
+    rcToggle: document.getElementById("rc-toggle"),
+    rcBody: document.getElementById("rc-body"),
     runtimeForm: document.getElementById("runtime-form"),
     rcStepButtons: document.querySelectorAll(".stepper-btn"),
     rcPanels: document.querySelectorAll(".rc-panel"),
-    rcBack: document.getElementById("rc-back"),
-    rcNext: document.getElementById("rc-next"),
     rcApply: document.getElementById("rc-apply"),
     rcReset: document.getElementById("rc-reset"),
     rcStatus: document.getElementById("rc-status"),
@@ -70,7 +75,8 @@ function queryRuntimeConfigElements() {
       rate_by_ip_blocked_duration: document.getElementById("rc-ip-blocked"),
       enable_token_limiting: document.getElementById("rc-token-limiting"),
       default_token_ttl: document.getElementById("rc-token-ttl"),
-      fail_open: document.getElementById("rc-fail-open")
+      fail_open: document.getElementById("rc-fail-open"),
+      trust_proxy: document.getElementById("rc-trust-proxy")
     }
   };
 }

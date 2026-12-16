@@ -17,7 +17,7 @@ export const ALGORITHMS = {
 export const RUNTIME_STEPS = [
   { id: "ip", title: "IP Limits", fields: ["rate_by_ip_time_window", "rate_by_ip_max_requests", "rate_by_ip_blocked_duration"] },
   { id: "tokens", title: "Token Policy", fields: ["enable_token_limiting", "default_token_ttl"] },
-  { id: "resilience", title: "Resilience", fields: ["fail_open"] },
+  { id: "resilience", title: "Resilience", fields: ["fail_open", "trust_proxy"] },
   { id: "algorithm", title: "Algorithm", fields: ["rate_limit_algorithm"] }
 ];
 
@@ -28,6 +28,7 @@ export const FIELD_LABELS = {
   enable_token_limiting: "ENABLE_TOKEN_LIMITING",
   default_token_ttl: "DEFAULT_TOKEN_TTL",
   fail_open: "FAIL_OPEN",
+  trust_proxy: "TRUST_PROXY",
   rate_limit_algorithm: "RATE_LIMIT_ALGORITHM"
 };
 
@@ -38,7 +39,7 @@ const NUMERIC_BOUNDS = {
   default_token_ttl: MAX_RUNTIME_SECONDS
 };
 
-const BOOLEAN_FIELDS = ["enable_token_limiting", "fail_open"];
+const BOOLEAN_FIELDS = ["enable_token_limiting", "fail_open", "trust_proxy"];
 const NUMERIC_INPUT_FIELDS = Object.keys(NUMERIC_BOUNDS);
 
 export function validateRuntimeValues(values) {
@@ -62,6 +63,7 @@ export function buildRuntimePayload(values) {
   return {
     rate_limit_algorithm: values.rate_limit_algorithm,
     fail_open: Boolean(values.fail_open),
+    trust_proxy: Boolean(values.trust_proxy),
     rate_by_ip_time_window: Number(values.rate_by_ip_time_window),
     rate_by_ip_max_requests: Number(values.rate_by_ip_max_requests),
     rate_by_ip_blocked_duration: Number(values.rate_by_ip_blocked_duration),
@@ -108,11 +110,11 @@ export function clampStep(step) {
 }
 
 export function createRuntimeConfigController(el, deps) {
-  const lastStep = RUNTIME_STEPS.length - 1;
   let applied = null;
   let step = 0;
   let algorithm = "fixed_window";
   let busy = false;
+  let open = el.rcBody ? !el.rcBody.hidden : true;
 
   function readDraft() {
     const draft = { rate_limit_algorithm: algorithm };
@@ -145,17 +147,32 @@ export function createRuntimeConfigController(el, deps) {
       panel.hidden = index !== step;
     });
     el.rcStepButtons.forEach((button, index) => {
-      button.classList.toggle("stepper-active", index === step);
-      button.classList.toggle("stepper-done", index < step);
-      if (index === step) {
-        button.setAttribute("aria-current", "step");
-      } else {
-        button.removeAttribute("aria-current");
-      }
+      const selected = index === step;
+      button.classList.toggle("stepper-active", selected);
+      button.setAttribute("aria-selected", String(selected));
     });
-    el.rcBack.disabled = step === 0;
-    el.rcNext.hidden = step === lastStep;
-    el.rcApply.hidden = step !== lastStep;
+  }
+
+  function renderOpenState() {
+    if (el.rcBody) {
+      el.rcBody.hidden = !open;
+    }
+    if (el.rcToggle) {
+      el.rcToggle.setAttribute("aria-expanded", String(open));
+      el.rcToggle.textContent = open ? "Hide Settings" : "Edit Settings";
+    }
+  }
+
+  function setOpen(next) {
+    open = Boolean(next);
+    renderOpenState();
+    return open;
+  }
+
+  function openStep(next) {
+    goToStep(next);
+    setOpen(true);
+    return step;
   }
 
   function renderAlgorithm() {
@@ -167,9 +184,17 @@ export function createRuntimeConfigController(el, deps) {
     el.rcAlgHint.textContent = ALGORITHMS[algorithm] ? ALGORITHMS[algorithm].hint : "";
   }
 
+  function renderApplyButton(changeCount) {
+    el.rcApply.disabled = busy || changeCount === 0;
+    el.rcApply.textContent = changeCount > 0
+      ? `Apply (${changeCount} change${changeCount === 1 ? "" : "s"})`
+      : "Apply Configuration";
+  }
+
   function renderReview() {
     const changes = diffRuntimeConfig(applied, readDraft());
     el.rcReview.replaceChildren();
+    renderApplyButton(changes.length);
 
     if (changes.length === 0) {
       el.rcReview.appendChild(buildReviewItem("No pending changes.", "rc-review-empty"));
@@ -264,16 +289,17 @@ export function createRuntimeConfigController(el, deps) {
       return false;
     } finally {
       busy = false;
-      el.rcApply.disabled = false;
+      renderReview();
     }
   }
 
   function bindEvents() {
+    if (el.rcToggle) {
+      el.rcToggle.addEventListener("click", () => setOpen(!open));
+    }
     el.rcStepButtons.forEach((button, index) => {
       button.addEventListener("click", () => goToStep(index));
     });
-    el.rcBack.addEventListener("click", () => goToStep(step - 1));
-    el.rcNext.addEventListener("click", () => goToStep(step + 1));
     el.rcReset.addEventListener("click", reset);
     el.rcAlgButtons.forEach((button) => {
       button.addEventListener("click", () => setAlgorithm(button.dataset.alg));
@@ -284,24 +310,25 @@ export function createRuntimeConfigController(el, deps) {
     }
     el.runtimeForm.addEventListener("submit", async (event) => {
       event.preventDefault();
-      if (step < lastStep) {
-        goToStep(step + 1);
-        return;
-      }
       await apply();
     });
   }
 
   bindEvents();
   renderStep();
+  renderOpenState();
+  renderApplyButton(0);
 
   return {
     load,
     apply,
     reset,
     goToStep,
+    setOpen,
+    openStep,
     setAlgorithm,
     readDraft,
+    isOpen: () => open,
     getStep: () => step
   };
 }
