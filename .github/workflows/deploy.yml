@@ -9,8 +9,7 @@ on:
       - dev
       - main
 
-permissions:
-  contents: read
+permissions: {}
 
 concurrency:
   group: cd-${{ github.event.workflow_run.head_branch }}
@@ -20,6 +19,7 @@ jobs:
   deploy-staging:
     name: Deploy to Render (Staging)
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     environment: staging
     if: >-
       github.event.workflow_run.event == 'push' &&
@@ -40,6 +40,7 @@ jobs:
   deploy-production:
     name: Deploy to Render (Production)
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     environment: production
     if: >-
       github.event.workflow_run.event == 'push' &&

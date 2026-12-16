@@ -55,6 +55,7 @@ test-js:
 
 coverage:
 	go test -race -covermode=atomic -coverpkg=./internal/... -coverprofile=$(TOTAL_COV_FILE) ./...
+	@grep -v '$(COV_EXCLUDE)' $(TOTAL_COV_FILE) > $(TOTAL_COV_FILE).tmp && mv $(TOTAL_COV_FILE).tmp $(TOTAL_COV_FILE)
 	go tool cover -html=$(TOTAL_COV_FILE) -o $(COV_HTML_FILE)
 	@go tool cover -func=$(TOTAL_COV_FILE) | tail -n 1
 
@@ -77,4 +78,4 @@ docker-down:
 	docker compose down
 
 clean:
-	rm -rf $(BIN_DIR) $(UNIT_COV_FILE) $(INTEGRATION_COV_FILE) $(TOTAL_COV_FILE) $(COV_HTML_FILE)
+	rm -rf $(BIN_DIR) $(UNIT_COV_FILE) $(INTEGRATION_COV_FILE) $(TOTAL_COV_FILE) $(COV_HTML_FILE) coverage*.tmp

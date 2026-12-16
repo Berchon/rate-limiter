@@ -5,6 +5,8 @@ services:
       dockerfile: .devcontainer/Dockerfile
     container_name: rate-limiter-devcontainer
     init: true
+    environment:
+      REDIS_URL: redis://redis:6379/0
     volumes:
       - .:/workspaces/rate-limiter:cached
       - go-mod-cache:/go/pkg/mod
