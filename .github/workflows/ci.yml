@@ -21,6 +21,7 @@ jobs:
   lint:
     name: Lint & Format
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -43,16 +44,21 @@ jobs:
       - name: Run golangci-lint
         uses: golangci/golangci-lint-action@v7
         with:
-          version: latest
+          version: v2.15.0
 
       - name: Check mocks are up to date
         run: |
           make mocks
-          git diff --exit-code internal/business/usecase/mock
+          if [ -n "$(git status --porcelain internal/business/usecase/mock)" ]; then
+            echo "Generated mocks are out of date. Run 'make mocks' and commit the changes."
+            git status --short internal/business/usecase/mock
+            exit 1
+          fi
 
   unit-tests:
     name: Unit Tests
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -90,6 +96,7 @@ jobs:
   integration-tests:
     name: Integration Tests
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -127,6 +134,7 @@ jobs:
   playground-js-tests:
     name: Playground JS Tests
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -142,6 +150,7 @@ jobs:
   docker-build:
     name: Docker Build
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
