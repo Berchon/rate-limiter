@@ -24,6 +24,7 @@ type RuntimeSettingsService interface {
 type updateRuntimeConfigRequest struct {
 	RateLimitAlgorithm      *string `json:"rate_limit_algorithm"`
 	FailOpen                *bool   `json:"fail_open"`
+	TrustProxy              *bool   `json:"trust_proxy"`
 	RateByIPTimeWindow      *int    `json:"rate_by_ip_time_window"`
 	RateByIPMaxRequests     *int    `json:"rate_by_ip_max_requests"`
 	RateByIPBlockedDuration *int    `json:"rate_by_ip_blocked_duration"`
@@ -54,6 +55,7 @@ func (h *playgroundHandler) currentConfig() PlaygroundConfig {
 	s := h.runtime.Snapshot()
 	cfg.RateLimitAlgorithm = string(s.Algorithm)
 	cfg.FailOpen = s.FailOpen
+	cfg.TrustProxy = s.TrustProxy
 	cfg.RateByIPTimeWindow = s.IPTimeWindowSec
 	cfg.RateByIPMaxRequests = s.IPMaxRequests
 	cfg.RateByIPBlockedDuration = s.IPBlockedDuration
@@ -113,8 +115,9 @@ func (req updateRuntimeConfigRequest) toRuntimeSettings() (usecase.RuntimeSettin
 			EnableTokenLimiting: *req.EnableTokenLimiting,
 			DefaultTokenTTL:     *req.DefaultTokenTTL,
 		},
-		FailOpen:  *req.FailOpen,
-		Algorithm: service.Algorithm(strings.ToLower(strings.TrimSpace(*req.RateLimitAlgorithm))),
+		FailOpen:   *req.FailOpen,
+		TrustProxy: *req.TrustProxy,
+		Algorithm:  service.Algorithm(strings.ToLower(strings.TrimSpace(*req.RateLimitAlgorithm))),
 	}, nil
 }
 
@@ -128,6 +131,7 @@ func (req updateRuntimeConfigRequest) missingFields() []string {
 
 	add(req.RateLimitAlgorithm == nil, "rate_limit_algorithm")
 	add(req.FailOpen == nil, "fail_open")
+	add(req.TrustProxy == nil, "trust_proxy")
 	add(req.RateByIPTimeWindow == nil, "rate_by_ip_time_window")
 	add(req.RateByIPMaxRequests == nil, "rate_by_ip_max_requests")
 	add(req.RateByIPBlockedDuration == nil, "rate_by_ip_blocked_duration")

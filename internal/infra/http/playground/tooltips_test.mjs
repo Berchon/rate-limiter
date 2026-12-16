@@ -84,7 +84,7 @@ test("every data-tip attribute in index.html maps to a non-empty entry in TOOLTI
     assert.ok(TOOLTIPS[key].trim().length > 0, `empty tooltip text for data-tip="${key}"`);
   }
 
-  const envVarPattern = /\b(RATE_BY_IP_|ENABLE_TOKEN_LIMITING|DEFAULT_TOKEN_TTL|FAIL_OPEN|RATE_LIMIT_ALGORITHM|STORAGE_TYPE)\b/;
+  const envVarPattern = /\b(RATE_BY_IP_|ENABLE_TOKEN_LIMITING|DEFAULT_TOKEN_TTL|FAIL_OPEN|TRUST_PROXY|RATE_LIMIT_ALGORITHM|STORAGE_TYPE)\b/;
   for (const [key, text] of Object.entries(TOOLTIPS)) {
     assert.equal(envVarPattern.test(text), false, `tooltip "${key}" must not expose environment variable key names`);
   }

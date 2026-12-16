@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Unit, integration, and Node.js (`runtime_config_test.mjs`, `tooltips_test.mjs`, `api_test.mjs`) test coverage for runtime configuration updates, concurrent switching, validation edge cases, and playground tooltips (`OPT-12`).
 - Configurable `TRUST_PROXY` environment variable (`true` by default for reverse-proxy compatibility; `false` restricts client IP resolution to `RemoteAddr` to prevent `X-Forwarded-For` spoofing) wired through `config`, `di`, `middleware.WithTrustProxy`, `.env.example`, and `docker-compose.yml` (`AUD-03`).
 - HTTP security hardening headers (`X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, and `Content-Security-Policy`) on embedded Playground assets and `X-Content-Type-Options: nosniff` on JSON handler responses (`AUD-03`).
+- Runtime `TRUST_PROXY` toggling (`RuntimeSettings.TrustProxy`, `middleware.WithTrustProxyPolicy`, `GET/PUT /playground/config`) and an optional `Simulate Client IP (X-Forwarded-For)` input in the Playground Traffic Simulator with live cURL preview and per-IP thermometer tracking (`T16`).
+- Refined Playground UX (`T16`): replaced the sequential 4-step wizard lock with free-navigation tabs and an always-available `Apply (N changes)` button, made the Runtime Configuration panel collapsible with clickable top-strip chips, and promoted the Traffic Simulator above the fold.
 
 ### Changed
 - Decoupled `internal/infra/http/routes` and `internal/infra/http/server.go` from `internal/infra/di` by introducing `routes.Handlers` (projected via `Dependencies.HTTPHandlers()`) and injecting `*slog.Logger` into `handleProtected` (`AUD-01`).

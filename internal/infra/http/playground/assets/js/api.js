@@ -44,11 +44,15 @@ export function createAPIKey(payload) {
   return sendJSON("/api-key", "POST", payload);
 }
 
-export async function fetchProtected(token) {
+export async function fetchProtected(token, clientIP = "") {
   const headers = {};
   const cleaned = sanitizeTokenInput(token);
   if (cleaned) {
     headers["API_KEY"] = cleaned;
+  }
+  const cleanedIP = sanitizeTokenInput(clientIP);
+  if (cleanedIP) {
+    headers["X-Forwarded-For"] = cleanedIP;
   }
 
   const startedAt = performance.now();

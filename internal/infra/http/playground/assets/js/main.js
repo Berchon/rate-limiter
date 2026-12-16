@@ -29,6 +29,10 @@ function currentToken() {
   return sanitizeTokenInput(el.inputToken.value);
 }
 
+function currentClientIP() {
+  return sanitizeTokenInput(el.inputClientIp ? el.inputClientIp.value : "");
+}
+
 function activeBucket() {
   const token = currentToken();
   return resolveActiveBucketKey({
@@ -36,7 +40,9 @@ function activeBucket() {
     token,
     tokenLimitingEnabled: state.tokenLimitingEnabled,
     knownToken: state.knownTokens.get(token),
-    nowMs: Date.now()
+    nowMs: Date.now(),
+    clientIP: currentClientIP(),
+    trustProxy: state.trustProxy !== false
   });
 }
 
@@ -73,12 +79,17 @@ async function checkHealth() {
 
 function renderRuntimeConfig(cfg) {
   state.tokenLimitingEnabled = Boolean(cfg.enable_token_limiting);
+  state.trustProxy = cfg.trust_proxy !== false;
   state.ipMaxConfigured = Number(cfg.rate_by_ip_max_requests) || 0;
 
   el.cfgStorage.textContent = cfg.storage_type || "—";
   el.cfgAlgorithm.textContent = cfg.rate_limit_algorithm || "—";
   el.cfgFailPolicy.textContent = cfg.fail_open ? "fail-open (allow)" : "fail-closed (503)";
   el.cfgFailPolicy.style.color = cfg.fail_open ? "var(--warn)" : "var(--ok)";
+  if (el.cfgTrustProxy) {
+    el.cfgTrustProxy.textContent = state.trustProxy ? "trust X-Forwarded-For" : "RemoteAddr only";
+    el.cfgTrustProxy.style.color = state.trustProxy ? "var(--text-primary)" : "var(--ok)";
+  }
   el.cfgIpLimit.textContent = `${cfg.rate_by_ip_max_requests} req / ${cfg.rate_by_ip_time_window}s · block ${cfg.rate_by_ip_blocked_duration}s`;
   el.cfgTokenLimiting.textContent = cfg.enable_token_limiting
     ? `enabled (TTL ${cfg.default_token_ttl}s)`
@@ -121,11 +132,15 @@ function syncTokenMeta() {
 
 function syncPolicyAndCurl() {
   const token = currentToken();
+  const clientIP = currentClientIP();
   const toggleOn = el.toggleApiKey.checked;
   const known = state.knownTokens.get(token);
   const isKnownExpired = isTokenExpired(known, Date.now());
 
   el.btnCopyToken.disabled = token === "";
+  if (el.btnClearIp) {
+    el.btnClearIp.disabled = clientIP === "";
+  }
 
   const banner = resolvePolicyBanner({
     toggleOn,
@@ -140,7 +155,8 @@ function syncPolicyAndCurl() {
   state.currentCurlCommand = buildCurlCommand({
     origin: window.location.origin,
     toggleOn,
-    token
+    token,
+    clientIP
   });
   setClampedText(el.curlPreview, state.currentCurlCommand);
 
@@ -313,18 +329,29 @@ function recordProtectedError(toggleOn, token, bucketKey, err) {
 async function sendProtectedRequest() {
   const toggleOn = el.toggleApiKey.checked;
   const token = currentToken();
+  const clientIP = currentClientIP();
   const bucketKey = activeBucket();
   const attachedToken = toggleOn && token !== "" ? token : "";
 
   try {
-    const { status, latencyMs, headers, bodyText } = await fetchProtected(attachedToken);
+    const { status, latencyMs, headers, bodyText } = await fetchProtected(attachedToken, clientIP);
     const known = state.knownTokens.get(token);
     const rlHeaders = readRateLimitHeaders(headers);
+    const fallbackBucket = resolveActiveBucketKey({
+      toggleOn: false,
+      token: "",
+      tokenLimitingEnabled: false,
+      knownToken: null,
+      nowMs: 0,
+      clientIP,
+      trustProxy: state.trustProxy !== false
+    });
     const resolved = resolveEffectiveBucket({
       bucketKey,
       knownToken: known,
       ipMaxConfigured: state.ipMaxConfigured,
-      limitHeader: parseOptionalNumber(rlHeaders.limit)
+      limitHeader: parseOptionalNumber(rlHeaders.limit),
+      fallbackBucket
     });
 
     if (resolved.expiredOnServer && known) {
@@ -417,6 +444,26 @@ function bindEvents() {
   el.filterTabs.forEach((tab) => {
     tab.addEventListener("click", () => setActiveFilter(tab));
   });
+
+  el.editableChips.forEach((chip) => {
+    chip.addEventListener("click", (event) => {
+      if (event.target.closest(".help-tip")) return;
+      runtimeConfig.openStep(Number(chip.dataset.rcStep));
+      if (el.rcCard && typeof el.rcCard.scrollIntoView === "function") {
+        el.rcCard.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      }
+    });
+  });
+
+  if (el.inputClientIp) {
+    el.inputClientIp.addEventListener("input", syncPolicyAndCurl);
+  }
+  if (el.btnClearIp) {
+    el.btnClearIp.addEventListener("click", () => {
+      el.inputClientIp.value = "";
+      syncPolicyAndCurl();
+    });
+  }
 
   el.btnCopyToken.addEventListener("click", () => copyWithFeedback(el.btnCopyToken, currentToken()));
   el.btnCopyCurl.addEventListener("click", () => copyWithFeedback(el.btnCopyCurl, state.currentCurlCommand));

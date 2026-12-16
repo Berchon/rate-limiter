@@ -11,11 +11,13 @@ export const TOOLTIPS = {
     "Default lifetime, in seconds, automatically assigned to new API keys created with Token TTL set to 0. Existing keys keep the TTL they were created with.",
   "param-fail-open":
     "Defines how the service behaves if the storage backend becomes unavailable. On (fail-open): requests are allowed through without rate limiting. Off (fail-closed): requests are rejected with HTTP 503 Service Unavailable.",
+  "param-trust-proxy":
+    "Controls whether the server honors client-supplied X-Forwarded-For headers when identifying the client IP. On: uses the first valid IP from X-Forwarded-For (needed behind reverse proxies like Render/NGINX). Off: uses only the direct TCP RemoteAddr to prevent IP spoofing.",
   "param-algorithm":
     "Chooses how requests are counted over time. Fixed Window resets the counter at fixed intervals (lighter, but allows bursts near window boundaries). Sliding Window tracks exact request timestamps over a rolling window (stricter, prevents boundary bursts). Switching starts fresh counters for the new algorithm while preserving active blocks.",
 
   "card-runtime-config":
-    "Edit the 7 live rate-limit settings in 4 steps and apply them without restarting the server. Changes take effect on the next request and remain active until the server restarts.",
+    "Edit the 8 live rate-limit and proxy settings across 4 tabs and apply them anytime without restarting the server. Changes take effect on the next request and remain active until the server restarts.",
   "card-api-key":
     "Create an individual API key with custom limits and test sending it. When token limiting is enabled, a valid key takes precedence over IP limits.",
   "card-simulator":
@@ -30,7 +32,9 @@ export const TOOLTIPS = {
   "chip-algorithm":
     "Active counting strategy. Fixed Window counts requests in discrete intervals; Sliding Window tracks exact timestamps across a rolling window.",
   "chip-fail-policy":
-    "Active behavior when storage is unavailable. Fail-open allows traffic through; Fail-closed rejects requests with HTTP 503.",
+    "Active behavior when storage is unavailable. Fail-open allows traffic through; Fail-closed rejects requests with HTTP 503. Click to edit.",
+  "chip-trust-proxy":
+    "Shows whether X-Forwarded-For headers are trusted for client IP extraction (on) or ignored in favor of direct RemoteAddr (off). Click to edit.",
   "chip-ip-limit":
     "Active fallback policy applied by client IP: maximum requests allowed per window and block duration when exceeded.",
   "chip-token-limiting":
@@ -56,8 +60,10 @@ export const TOOLTIPS = {
     "Controls how burst requests are sent. Sequential: sends one request after another in order. Concurrent: fires all requests in parallel to test race-free enforcement.",
   "burst-count":
     "Number of requests to send when clicking Fire Burst (from 1 to 50).",
+  "sim-client-ip":
+    "Optional IP address sent in the X-Forwarded-For header so you can test IP isolation or verify how Proxy Trust handles forwarded headers. Leave blank to use your real connection IP.",
   "curl-preview":
-    "Live curl command matching the current simulated request (including the API_KEY header when attached), ready to copy and run in your terminal.",
+    "Live curl command matching the current simulated request (including X-Forwarded-For and API_KEY headers when set), ready to copy and run in your terminal.",
 
   "metric-status":
     "HTTP status code of the latest response. 200: allowed. 429: rate-limit exceeded. 503: storage backend unavailable (fail-closed).",

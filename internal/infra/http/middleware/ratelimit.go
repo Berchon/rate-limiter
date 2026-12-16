@@ -28,7 +28,7 @@ type RateLimitMiddleware interface {
 type rateLimitMiddleware struct {
 	limiter    RequestLimiter
 	failOpen   func() bool
-	trustProxy bool
+	trustProxy func() bool
 	now        func() time.Time
 	logger     *slog.Logger
 }
@@ -40,7 +40,17 @@ type Option func(*rateLimitMiddleware)
 // When false, only RemoteAddr is used, preventing client-side IP spoofing on direct deployments.
 func WithTrustProxy(trust bool) Option {
 	return func(m *rateLimitMiddleware) {
-		m.trustProxy = trust
+		m.trustProxy = func() bool { return trust }
+	}
+}
+
+// WithTrustProxyPolicy provides a dynamic trust-proxy check evaluated on every request.
+// A nil function is ignored, keeping the previous trust-proxy policy.
+func WithTrustProxyPolicy(trustProxy func() bool) Option {
+	return func(m *rateLimitMiddleware) {
+		if trustProxy != nil {
+			m.trustProxy = trustProxy
+		}
 	}
 }
 
@@ -72,7 +82,7 @@ func NewRateLimitMiddlewareWithPolicy(limiter RequestLimiter, failOpen func() bo
 	mw := &rateLimitMiddleware{
 		limiter:    limiter,
 		failOpen:   failOpen,
-		trustProxy: true,
+		trustProxy: func() bool { return true },
 		now:        time.Now,
 		logger:     logger,
 	}
@@ -87,7 +97,7 @@ func NewRateLimitMiddlewareWithPolicy(limiter RequestLimiter, failOpen func() bo
 // Handle enforces rate limiting on incoming HTTP requests and emits standard rate-limit headers.
 func (m *rateLimitMiddleware) Handle(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ip := extractClientIP(r, m.trustProxy)
+		ip := extractClientIP(r, m.trustProxy())
 		token := r.Header.Get(apiKeyHeader)
 		hasToken := entity.NormalizeTokenID(token) != ""
 

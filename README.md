@@ -205,6 +205,7 @@ A full REST Client collection is maintained in [`API/requests.http`](API/request
 | `GET` | `/` | No | Embedded Visual Playground UI |
 | `GET` | `/playground` | No | Alias for the Embedded Visual Playground UI |
 | `GET` | `/playground/config` | No | Non-secret runtime configuration for the Playground UI |
+| `PUT` | `/playground/config` | No | Update live runtime rate-limit and proxy settings without restarting |
 | `GET` | `/health` | No | Liveness/health check (`200 OK`) |
 | `GET` | `/ping` | No | Lightweight ping check (`200 OK`) |
 | `POST` | `/api-key` | No | Creates a custom rate-limited API token |

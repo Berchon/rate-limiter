@@ -65,7 +65,7 @@ func TestBuildDependencies_RuntimeConfig(t *testing.T) {
 		}
 		require.Equal(t, http.StatusServiceUnavailable, protectedStatus())
 
-		body := `{"rate_limit_algorithm":"sliding_window","fail_open":true,"rate_by_ip_time_window":9,
+		body := `{"rate_limit_algorithm":"sliding_window","fail_open":true,"trust_proxy":false,"rate_by_ip_time_window":9,
 			"rate_by_ip_max_requests":4,"rate_by_ip_blocked_duration":7,"enable_token_limiting":false,"default_token_ttl":11}`
 		putReq := httptest.NewRequest(http.MethodPut, "/playground/config", strings.NewReader(body))
 		putRec := httptest.NewRecorder()

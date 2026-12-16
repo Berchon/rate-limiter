@@ -18,6 +18,7 @@ function validDraft(overrides = {}) {
   return {
     rate_limit_algorithm: "fixed_window",
     fail_open: false,
+    trust_proxy: true,
     rate_by_ip_time_window: 5,
     rate_by_ip_max_requests: 2,
     rate_by_ip_blocked_duration: 60,
@@ -98,11 +99,11 @@ function withFakeDocument(fn) {
 
 function createFakeElements() {
   return {
+    rcToggle: makeFakeElement("BUTTON"),
+    rcBody: makeFakeElement("DIV", { hidden: true }),
     runtimeForm: makeFakeElement("FORM"),
     rcStepButtons: RUNTIME_STEPS.map(() => makeFakeElement("BUTTON")),
     rcPanels: RUNTIME_STEPS.map(() => makeFakeElement("SECTION")),
-    rcBack: makeFakeElement("BUTTON"),
-    rcNext: makeFakeElement("BUTTON"),
     rcApply: makeFakeElement("BUTTON"),
     rcReset: makeFakeElement("BUTTON"),
     rcStatus: makeFakeElement("P"),
@@ -118,7 +119,8 @@ function createFakeElements() {
       rate_by_ip_blocked_duration: makeFakeElement("INPUT"),
       enable_token_limiting: makeFakeElement("INPUT"),
       default_token_ttl: makeFakeElement("INPUT"),
-      fail_open: makeFakeElement("INPUT")
+      fail_open: makeFakeElement("INPUT"),
+      trust_proxy: makeFakeElement("INPUT")
     }
   };
 }
@@ -169,17 +171,19 @@ test("buildRuntimePayload, formatRuntimeValue, diffRuntimeConfig, stepForField, 
 
   const diff = diffRuntimeConfig(
     validDraft(),
-    validDraft({ rate_by_ip_max_requests: 9, fail_open: true, rate_limit_algorithm: "sliding_window" })
+    validDraft({ rate_by_ip_max_requests: 9, fail_open: true, trust_proxy: false, rate_limit_algorithm: "sliding_window" })
   );
   assert.deepEqual(diff, [
     { field: "rate_by_ip_max_requests", label: "RATE_BY_IP_MAX_REQUESTS", from: "2", to: "9" },
     { field: "fail_open", label: "FAIL_OPEN", from: "off", to: "on" },
+    { field: "trust_proxy", label: "TRUST_PROXY", from: "on", to: "off" },
     { field: "rate_limit_algorithm", label: "RATE_LIMIT_ALGORITHM", from: "fixed_window", to: "sliding_window" }
   ]);
 
   assert.equal(stepForField("rate_by_ip_time_window"), 0);
   assert.equal(stepForField("default_token_ttl"), 1);
   assert.equal(stepForField("fail_open"), 2);
+  assert.equal(stepForField("trust_proxy"), 2);
   assert.equal(stepForField("rate_limit_algorithm"), 3);
   assert.equal(stepForField("unknown"), 0);
 
@@ -205,11 +209,25 @@ test("createRuntimeConfigController navigates all 4 steps, previews diffs, valid
     });
 
     assert.equal(controller.getStep(), 0);
-    assert.equal(el.rcBack.disabled, true);
-    assert.equal(el.rcNext.hidden, false);
-    assert.equal(el.rcApply.hidden, true);
+    assert.equal(controller.isOpen(), false);
+    assert.equal(el.rcBody.hidden, true);
+    assert.equal(el.rcToggle.textContent, "Edit Settings");
+    assert.equal(el.rcApply.hidden, false);
+    assert.equal(el.rcApply.disabled, true);
     assert.equal(el.rcPanels[0].hidden, false);
     assert.equal(el.rcPanels[1].hidden, true);
+
+    // Toggle button opens/closes panel and openStep opens directly to the target tab.
+    await el.rcToggle.dispatch("click");
+    assert.equal(controller.isOpen(), true);
+    assert.equal(el.rcBody.hidden, false);
+    assert.equal(el.rcToggle.textContent, "Hide Settings");
+    controller.setOpen(false);
+    assert.equal(controller.isOpen(), false);
+    controller.openStep(2);
+    assert.equal(controller.isOpen(), true);
+    assert.equal(controller.getStep(), 2);
+    assert.equal(el.rcStepButtons[2].getAttribute("aria-selected"), "true");
 
     // Calling apply or reset before initial config loads reports loading state safely.
     assert.equal(await controller.apply(), false);
@@ -220,28 +238,17 @@ test("createRuntimeConfigController navigates all 4 steps, previews diffs, valid
     const initial = { storage_type: "memory", ...validDraft() };
     controller.load(initial);
     assert.equal(el.rcInputs.rate_by_ip_max_requests.value, "2");
+    assert.equal(el.rcInputs.trust_proxy.checked, true);
     assert.equal(el.rcReview.children[0].textContent, "No pending changes.");
+    assert.equal(el.rcApply.disabled, true);
 
-    // Submitting on steps 0..2 advances the stepper instead of sending PUT prematurely.
+    // No-op apply (even via submit from any tab) does not call saveConfig.
+    controller.goToStep(0);
     await el.runtimeForm.dispatch("submit", { preventDefault() {} });
-    assert.equal(controller.getStep(), 1);
-    assert.equal(el.rcBack.disabled, false);
-    assert.equal(el.rcStepButtons[0].classList.contains("stepper-done"), true);
-    assert.equal(el.rcStepButtons[1].getAttribute("aria-current"), "step");
-
-    await el.rcNext.dispatch("click");
-    assert.equal(controller.getStep(), 2);
-    await el.rcNext.dispatch("click");
-    assert.equal(controller.getStep(), 3);
-    assert.equal(el.rcNext.hidden, true);
-    assert.equal(el.rcApply.hidden, false);
-
-    // No-op apply does not call saveConfig.
-    assert.equal(await controller.apply(), false);
     assert.equal(saved.length, 0);
     assert.equal(el.rcStatus.textContent, "No changes to apply.");
 
-    // Invalid value jumps back to the step owning the invalid field and marks aria-invalid.
+    // Invalid value jumps to the tab owning the invalid field and marks aria-invalid.
     el.rcInputs.default_token_ttl.value = "0";
     assert.equal(await controller.apply(), false);
     assert.equal(controller.getStep(), 1);
@@ -253,22 +260,27 @@ test("createRuntimeConfigController navigates all 4 steps, previews diffs, valid
     assert.equal(el.rcInputs.default_token_ttl.value, "40");
     assert.equal(el.rcInputs.default_token_ttl.getAttribute("aria-invalid"), null);
 
-    // Edit across steps and verify diff list updates.
+    // Edit across tabs and verify live diff list and Apply button label update immediately.
     el.rcInputs.rate_by_ip_max_requests.value = "12";
     await el.rcInputs.rate_by_ip_max_requests.dispatch("input");
     el.rcInputs.fail_open.checked = true;
     await el.rcInputs.fail_open.dispatch("change");
+    el.rcInputs.trust_proxy.checked = false;
+    await el.rcInputs.trust_proxy.dispatch("change");
     await el.rcAlgButtons[1].dispatch("click");
 
-    assert.equal(el.rcReview.children.length, 3);
+    assert.equal(el.rcApply.disabled, false);
+    assert.equal(el.rcApply.textContent, "Apply (4 changes)");
+    assert.equal(el.rcReview.children.length, 4);
     assert.equal(el.rcReview.children[0].textContent, "RATE_BY_IP_MAX_REQUESTS: 2 → 12");
     assert.equal(el.rcReview.children[1].textContent, "FAIL_OPEN: off → on");
-    assert.equal(el.rcReview.children[2].textContent, "RATE_LIMIT_ALGORITHM: fixed_window → sliding_window");
+    assert.equal(el.rcReview.children[2].textContent, "TRUST_PROXY: on → off");
+    assert.equal(el.rcReview.children[3].textContent, "RATE_LIMIT_ALGORITHM: fixed_window → sliding_window");
     assert.equal(el.rcAlgButtons[1].getAttribute("aria-pressed"), "true");
 
-    // Server error keeps previous applied state and displays error message.
+    // Server error keeps previous applied state and displays error message from any active tab.
     saveResponse = async () => ({ ok: false, status: 400, data: { error: "bad parameter" } });
-    controller.goToStep(3);
+    controller.goToStep(0);
     await el.runtimeForm.dispatch("submit", { preventDefault() {} });
     assert.equal(saved.length, 1);
     assert.equal(appliedCallbacks.length, 0);
@@ -291,8 +303,10 @@ test("createRuntimeConfigController navigates all 4 steps, previews diffs, valid
     assert.equal(await controller.apply(), true);
     assert.equal(appliedCallbacks.length, 1);
     assert.equal(appliedCallbacks[0].rate_by_ip_max_requests, 12);
+    assert.equal(appliedCallbacks[0].trust_proxy, false);
     assert.equal(appliedCallbacks[0].rate_limit_algorithm, "sliding_window");
     assert.equal(el.rcReview.children[0].textContent, "No pending changes.");
-    assert.match(el.rcStatus.textContent, /Applied 3 changes/);
+    assert.equal(el.rcApply.disabled, true);
+    assert.match(el.rcStatus.textContent, /Applied 4 changes/);
   });
 });

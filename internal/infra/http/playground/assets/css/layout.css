@@ -111,6 +111,15 @@
   transition: border-color 140ms var(--ease-snap), background-color 140ms var(--ease-snap);
 }
 
+.runtime-chip-editable {
+  cursor: pointer;
+}
+
+.runtime-chip-editable:hover {
+  border-color: rgba(139, 92, 246, 0.55);
+  background: var(--surface-elevated);
+}
+
 .runtime-chip::before {
   content: "";
   position: absolute;

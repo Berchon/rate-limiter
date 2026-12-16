@@ -89,10 +89,12 @@ test("fetchProtected attaches sanitized API_KEY header and omits empty tokens", 
       await fetchProtected("  tok-123\r\n  ");
       await fetchProtected("   ");
       await fetchProtected("");
+      await fetchProtected("tok-123", "  203.0.113.10\r\n ");
 
       assert.deepEqual(calls[0], { API_KEY: "tok-123" });
       assert.deepEqual(calls[1], {});
       assert.deepEqual(calls[2], {});
+      assert.deepEqual(calls[3], { API_KEY: "tok-123", "X-Forwarded-For": "203.0.113.10" });
     }
   );
 });

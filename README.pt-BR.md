@@ -205,6 +205,7 @@ A coleção completa de requisições REST Client está em [`API/requests.http`]
 | `GET` | `/` | Não | Playground Visual Embutido (UI) |
 | `GET` | `/playground` | Não | Alias para o Playground Visual Embutido |
 | `GET` | `/playground/config` | Não | Parâmetros não-sensíveis de runtime para o Playground |
+| `PUT` | `/playground/config` | Não | Atualiza em runtime as configurações de rate limit e proxy sem reiniciar |
 | `GET` | `/health` | Não | Verificação de saúde (`200 OK`) |
 | `GET` | `/ping` | Não | Verificação leve de disponibilidade (`200 OK`) |
 | `POST` | `/api-key` | Não | Cria um token de API com política customizada |

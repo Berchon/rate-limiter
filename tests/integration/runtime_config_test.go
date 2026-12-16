@@ -24,6 +24,7 @@ func runtimeBody(overrides map[string]any) map[string]any {
 	body := map[string]any{
 		"rate_limit_algorithm":        config.AlgorithmFixedWindow,
 		"fail_open":                   false,
+		"trust_proxy":                 true,
 		"rate_by_ip_time_window":      ipTimeWindowSec,
 		"rate_by_ip_max_requests":     ipMaxRequests,
 		"rate_by_ip_blocked_duration": ipBlockedDuration,
@@ -90,6 +91,7 @@ func TestRuntimeConfigUpdates(t *testing.T) {
 				rec := env.putRuntimeConfig(t, runtimeBody(map[string]any{
 					"rate_limit_algorithm":        config.AlgorithmSlidingWindow,
 					"fail_open":                   true,
+					"trust_proxy":                 false,
 					"rate_by_ip_time_window":      30,
 					"rate_by_ip_max_requests":     9,
 					"rate_by_ip_blocked_duration": 11,
@@ -105,6 +107,7 @@ func TestRuntimeConfigUpdates(t *testing.T) {
 				assert.Equal(t, mc.storageType, got["storage_type"], "storage backend is read-only")
 				assert.Equal(t, config.AlgorithmSlidingWindow, got["rate_limit_algorithm"])
 				assert.Equal(t, true, got["fail_open"])
+				assert.Equal(t, false, got["trust_proxy"])
 				assert.Equal(t, float64(30), got["rate_by_ip_time_window"])
 				assert.Equal(t, float64(9), got["rate_by_ip_max_requests"])
 				assert.Equal(t, float64(11), got["rate_by_ip_blocked_duration"])
@@ -270,6 +273,27 @@ func TestRuntimeFailOpenToggleDuringRedisOutage(t *testing.T) {
 	rec = env.putRuntimeConfig(t, runtimeBody(map[string]any{"fail_open": false}))
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	assertServiceUnavailable(t, env.get(t, "192.0.2.70", ""))
+}
+
+func TestRuntimeTrustProxyToggle(t *testing.T) {
+	opts := defaultEnvOptions(config.StorageTypeMemory, config.AlgorithmFixedWindow)
+	opts.ipMaxRequests = 1
+	env := setupEnv(t, opts)
+
+	// With TRUST_PROXY=true (default), distinct X-Forwarded-For IPs get independent buckets.
+	require.Equal(t, http.StatusOK, getProtectedFrom(t, env, "10.0.0.50:1234", "198.51.100.1").Code)
+	assertRateLimited(t, getProtectedFrom(t, env, "10.0.0.50:1234", "198.51.100.1"))
+	require.Equal(t, http.StatusOK, getProtectedFrom(t, env, "10.0.0.50:1234", "198.51.100.2").Code)
+
+	// Disabling trust_proxy at runtime immediately restricts bucketing to RemoteAddr.
+	rec := env.putRuntimeConfig(t, runtimeBody(map[string]any{
+		"trust_proxy":             false,
+		"rate_by_ip_max_requests": 1,
+	}))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+
+	require.Equal(t, http.StatusOK, getProtectedFrom(t, env, "10.0.0.51:1234", "198.51.100.10").Code)
+	assertRateLimited(t, getProtectedFrom(t, env, "10.0.0.51:1234", "198.51.100.11"))
 }
 
 func TestRuntimeConfigHTTPValidationContracts(t *testing.T) {
