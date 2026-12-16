@@ -1,5 +1,6 @@
 export function queryElements() {
   return {
+    envVersionBadge: document.getElementById("env-version-badge"),
     healthBadge: document.getElementById("health-badge"),
     healthText: document.getElementById("health-text"),
     btnHealth: document.getElementById("btn-health"),

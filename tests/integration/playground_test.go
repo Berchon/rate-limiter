@@ -229,6 +229,8 @@ func TestPlaygroundEndpoints(t *testing.T) {
 
 				var payload map[string]any
 				require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &payload))
+				assert.NotEmpty(t, payload["environment"])
+				assert.NotEmpty(t, payload["version"])
 				assert.Equal(t, tc.storage, payload["storage_type"])
 				assert.Equal(t, tc.algorithm, payload["rate_limit_algorithm"])
 				assert.Equal(t, tc.failOpen, payload["fail_open"])

@@ -37,6 +37,8 @@ type PlaygroundHandler interface {
 
 // PlaygroundConfig exposes non-sensitive runtime rate-limiter settings to the playground UI.
 type PlaygroundConfig struct {
+	Environment             string `json:"environment"`
+	Version                 string `json:"version"`
 	StorageType             string `json:"storage_type"`
 	RateLimitAlgorithm      string `json:"rate_limit_algorithm"`
 	FailOpen                bool   `json:"fail_open"`

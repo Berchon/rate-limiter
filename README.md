@@ -184,6 +184,8 @@ Copy `.env.example` to `.env` for local runs (`cp .env.example .env`). Environme
 
 | Variable | Default | Allowed / Format | Description |
 | :--- | :--- | :--- | :--- |
+| `APP_ENV` | `local` | String (e.g. `local`, `staging`, `production`) | Environment label displayed in the Playground UI |
+| `APP_VERSION` | `dev` | String (injected via `-ldflags` or env) | Release version displayed in the Playground UI |
 | `PORT` | `8080` | `1`–`65535` | HTTP server listening port (PaaS compatible) |
 | `STORAGE_TYPE` | `redis` | `redis` \| `memory` | Persistence backend strategy |
 | `RATE_LIMIT_ALGORITHM` | `fixed_window` | `fixed_window` \| `sliding_window` | Rate-limiting algorithm strategy |

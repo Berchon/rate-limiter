@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Dynamic environment (`APP_ENV`, default `local`) and release version (`APP_VERSION` / build-time `-ldflags -X ...BuildVersion`) metadata exposed in `GET /playground/config` and rendered as a subtle badge in the Playground top bar (`T19`).
 - Concurrency-safe runtime rate-limit configuration (`usecase.RuntimeConfig`, `usecase.ConfigSource`, `service.AlgorithmSwitcher`, `middleware.NewRateLimitMiddlewareWithPolicy`, and `SetAlgorithm` on both `redis.Store` and `storage.InMemoryStore`) allowing all 7 dynamic parameters (`RATE_BY_IP_TIME_WINDOW`, `RATE_BY_IP_MAX_REQUESTS`, `RATE_BY_IP_BLOCKED_DURATION`, `ENABLE_TOKEN_LIMITING`, `DEFAULT_TOKEN_TTL`, `FAIL_OPEN`, and `RATE_LIMIT_ALGORITHM`) to be updated at runtime without restarting while keeping `STORAGE_TYPE` read-only (`OPT-12`).
 - `PUT /playground/config` endpoint on `PlaygroundHandler` with strict JSON validation, full-snapshot updates, and `GET /playground/config` live snapshot reporting (`OPT-12`).
 - Guided 4-step Runtime Configuration editor in the embedded Playground UI (`runtime-config.js`, `runtime-config.css`) with live diff review, step validation, and reset support, plus accessible `?` help tooltips (`tooltips.js`) across all configuration parameters and UI controls (`OPT-12`).

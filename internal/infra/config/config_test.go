@@ -15,6 +15,8 @@ import (
 )
 
 var allConfigEnvKeys = []string{
+	"APP_ENV",
+	"APP_VERSION",
 	"PORT",
 	"STORAGE_TYPE",
 	"RATE_LIMIT_ALGORITHM",
@@ -61,6 +63,8 @@ func TestLoadConfig_DefaultsAndOverrides(t *testing.T) {
 		require.NoError(t, err)
 		require.NotNil(t, cfg)
 
+		assert.Equal(t, "local", cfg.AppEnv)
+		assert.Equal(t, "dev", cfg.AppVersion)
 		assert.Equal(t, "8080", cfg.Port)
 		assert.Equal(t, config.StorageTypeRedis, cfg.StorageType)
 		assert.Equal(t, config.AlgorithmFixedWindow, cfg.RateLimitAlgorithm)
@@ -83,6 +87,8 @@ func TestLoadConfig_DefaultsAndOverrides(t *testing.T) {
 	})
 
 	t.Run("overrides defaults from environment variables and masks redis credentials in logs", func(t *testing.T) {
+		t.Setenv("APP_ENV", "  STAGING ")
+		t.Setenv("APP_VERSION", " v1.1.0 ")
 		t.Setenv("PORT", "9090")
 		t.Setenv("STORAGE_TYPE", "  MEMORY ")
 		t.Setenv("RATE_LIMIT_ALGORITHM", "  SLIDING_WINDOW ")
@@ -106,6 +112,8 @@ func TestLoadConfig_DefaultsAndOverrides(t *testing.T) {
 		cfg, err := config.LoadConfigWithLogger(logger)
 		require.NoError(t, err)
 
+		assert.Equal(t, "staging", cfg.AppEnv)
+		assert.Equal(t, "v1.1.0", cfg.AppVersion)
 		assert.Equal(t, "9090", cfg.Port)
 		assert.Equal(t, config.StorageTypeMemory, cfg.StorageType)
 		assert.Equal(t, config.AlgorithmSlidingWindow, cfg.RateLimitAlgorithm)
@@ -217,6 +225,8 @@ func TestLoadConfig_DefaultsAndOverrides(t *testing.T) {
 
 			cfg, err := config.LoadConfigWithLogger(slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil)))
 			require.NoError(t, err)
+			assert.Equal(t, "local", cfg.AppEnv)
+			assert.Equal(t, "dev", cfg.AppVersion)
 			assert.Equal(t, "8080", cfg.Port)
 			assert.Equal(t, "redis://localhost:6379/0", cfg.RedisURL)
 			assert.Equal(t, 2, cfg.RateByIPMaxRequests)
