@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Berchon/rate-limiter/internal/business/entity"
 	"github.com/Berchon/rate-limiter/internal/business/service"
 	"github.com/joho/godotenv"
 	"github.com/spf13/viper"
@@ -40,6 +41,7 @@ type Config struct {
 	EnableTokenLimiting     bool          `mapstructure:"ENABLE_TOKEN_LIMITING"`
 	DefaultTokenTTL         int           `mapstructure:"DEFAULT_TOKEN_TTL"`
 	FailOpen                bool          `mapstructure:"FAIL_OPEN"`
+	TrustProxy              bool          `mapstructure:"TRUST_PROXY"`
 	HTTPReadHeaderTimeout   time.Duration `mapstructure:"HTTP_READ_HEADER_TIMEOUT"`
 	HTTPReadTimeout         time.Duration `mapstructure:"HTTP_READ_TIMEOUT"`
 	HTTPWriteTimeout        time.Duration `mapstructure:"HTTP_WRITE_TIMEOUT"`
@@ -111,6 +113,7 @@ func (c Config) logAttrs() []slog.Attr {
 		slog.Bool("enable_token_limiting", c.EnableTokenLimiting),
 		slog.Int("default_token_ttl", c.DefaultTokenTTL),
 		slog.Bool("fail_open", c.FailOpen),
+		slog.Bool("trust_proxy", c.TrustProxy),
 		slog.Duration("http_read_header_timeout", c.HTTPReadHeaderTimeout),
 		slog.Duration("http_read_timeout", c.HTTPReadTimeout),
 		slog.Duration("http_write_timeout", c.HTTPWriteTimeout),
@@ -167,6 +170,7 @@ func newConfigViper() *viper.Viper {
 	v.SetDefault("ENABLE_TOKEN_LIMITING", true)
 	v.SetDefault("DEFAULT_TOKEN_TTL", 40)
 	v.SetDefault("FAIL_OPEN", false)
+	v.SetDefault("TRUST_PROXY", true)
 	v.SetDefault("HTTP_READ_HEADER_TIMEOUT", 5*time.Second)
 	v.SetDefault("HTTP_READ_TIMEOUT", 10*time.Second)
 	v.SetDefault("HTTP_WRITE_TIMEOUT", 15*time.Second)
@@ -216,16 +220,17 @@ func (c *Config) validateRateLimitSettings() error {
 	checks := []struct {
 		name  string
 		value int
+		max   int
 	}{
-		{"RATE_BY_IP_TIME_WINDOW", c.RateByIPTimeWindow},
-		{"RATE_BY_IP_MAX_REQUESTS", c.RateByIPMaxRequests},
-		{"RATE_BY_IP_BLOCKED_DURATION", c.RateByIPBlockedDuration},
-		{"DEFAULT_TOKEN_TTL", c.DefaultTokenTTL},
+		{"RATE_BY_IP_TIME_WINDOW", c.RateByIPTimeWindow, entity.MaxPolicySeconds},
+		{"RATE_BY_IP_MAX_REQUESTS", c.RateByIPMaxRequests, entity.MaxPolicyRequests},
+		{"RATE_BY_IP_BLOCKED_DURATION", c.RateByIPBlockedDuration, entity.MaxPolicySeconds},
+		{"DEFAULT_TOKEN_TTL", c.DefaultTokenTTL, entity.MaxPolicySeconds},
 	}
 
 	for _, check := range checks {
-		if check.value <= 0 {
-			return fmt.Errorf("invalid %s %d: must be positive", check.name, check.value)
+		if check.value <= 0 || check.value > check.max {
+			return fmt.Errorf("invalid %s %d: must be between 1 and %d", check.name, check.value, check.max)
 		}
 	}
 	return nil

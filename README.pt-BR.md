@@ -190,6 +190,7 @@ Copie `.env.example` para `.env` em execuções locais (`cp .env.example .env`).
 | `ENABLE_TOKEN_LIMITING` | `true` | `true` \| `false` | Habilita ou desabilita sobreposição por token `API_KEY` |
 | `DEFAULT_TOKEN_TTL` | `40` | Inteiro positivo (segundos) | TTL padrão do token quando `token_ttl` é `0` |
 | `FAIL_OPEN` | `false` | `true` \| `false` | `false` retorna `503` em falha de storage; `true` libera tráfego |
+| `TRUST_PROXY` | `true` | `true` \| `false` | `true` confia em `X-Forwarded-For` atrás de proxy reverso; `false` usa apenas `RemoteAddr` contra spoofing de IP |
 
 ---
 

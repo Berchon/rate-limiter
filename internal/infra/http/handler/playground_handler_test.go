@@ -62,6 +62,10 @@ func TestPlaygroundHandler_Handle(t *testing.T) {
 
 				require.Equal(t, http.StatusOK, rec.Code)
 				assert.Equal(t, expectedCacheControl, rec.Header().Get("Cache-Control"))
+				assert.Equal(t, "nosniff", rec.Header().Get("X-Content-Type-Options"))
+				assert.Equal(t, "DENY", rec.Header().Get("X-Frame-Options"))
+				assert.Equal(t, "no-referrer", rec.Header().Get("Referrer-Policy"))
+				assert.Equal(t, playgroundCSP, rec.Header().Get("Content-Security-Policy"))
 				assert.NotEmpty(t, rec.Body.String())
 
 				switch {
