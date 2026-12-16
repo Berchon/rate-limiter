@@ -26,6 +26,7 @@ A production-grade, configurable HTTP Rate Limiter written in **Go**, designed a
 - [1-Click Reproducible Dev Environment (Dev Container)](#1-click-reproducible-dev-environment-dev-container)
 - [Testing Strategy (Unit, Integration, JS, Benchmarks & Smoke)](#testing-strategy-unit-integration-js-benchmarks--smoke)
 - [Tooling, Automation, YAML Configs & CI/CD](#tooling-automation-yaml-configs--cicd)
+- [Troubleshooting / Common Issues](#troubleshooting--common-issues)
 - [Project Structure](#project-structure)
 
 ---
@@ -76,8 +77,10 @@ curl -i -H "API_KEY: <your-token>" https://rate-limiter-1cjs.onrender.com/protec
 - **Configurable Failure Policy (`FAIL_OPEN`):**
   - `false` (default, fail-closed): Returns HTTP `503 Service Unavailable` when the storage backend is unreachable.
   - `true` (fail-open): Allows traffic through with a structured `WARN` log entry.
+- **Proxy Header Trust (`TRUST_PROXY`):** Configurable client IP extraction (`true` trusts `X-Forwarded-For` behind reverse proxies; `false` uses `RemoteAddr` only to prevent IP spoofing).
+- **Live Runtime Configuration (`PUT /playground/config`):** Concurrency-safe updates (`sync.RWMutex` / `atomic.Bool`) for 8 dynamic parameters (`RATE_BY_IP_*`, `ENABLE_TOKEN_LIMITING`, `DEFAULT_TOKEN_TTL`, `FAIL_OPEN`, `RATE_LIMIT_ALGORITHM`, and `TRUST_PROXY`) without restarting (`STORAGE_TYPE` remains read-only).
 - **Standard Rate-Limit Headers:** Always emits `X-RateLimit-Limit`, `X-RateLimit-Remaining`, and `X-RateLimit-Reset` on protected responses, plus `Retry-After` on `429 Too Many Requests`.
-- **Embedded Visual Playground (`embed.FS`):** Single-page HTML/CSS/JS UI served directly from the Go binary at `/` and `/playground` (zero Node.js build step) with 1-click token presets, live `curl` preview, single/burst simulator, quota thermometer, and filterable request stream.
+- **Embedded Visual Playground (`embed.FS`):** Single-page HTML/CSS/JS UI served directly from the Go binary at `/` and `/playground` (zero Node.js build step) featuring a collapsible Runtime Configuration panel (free-navigation tabs, clickable top-strip chips, and `Apply (N changes)`), accessible `?` help tooltips, **Simulate Client IP (`X-Forwarded-For`)** with live `curl` preview and per-IP quota thermometer tracking, 1-click token presets, single/burst simulator, and filterable request stream.
 
 ---
 
@@ -168,6 +171,7 @@ sequenceDiagram
 - **Explicit `Block()` Window Cleanup:** When blocking a key explicitly, active window counters/logs are cleared to prevent immediate re-block loops when `time_window > blocked_duration`.
 - **HTTP Hardening & Graceful Shutdown:**
   - `http.Server` enforces explicit `ReadHeaderTimeout`, `ReadTimeout`, `WriteTimeout`, and `IdleTimeout`.
+  - Embedded Playground assets serve strict security headers (`X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, and `Content-Security-Policy`); JSON responses enforce `X-Content-Type-Options: nosniff`.
   - `POST /api-key` bounds payloads with `http.MaxBytesReader`, `DisallowUnknownFields()`, and trailing-token rejection.
   - `app.Start()` uses a single `signal.NotifyContext`, forces `http.Server.Close()` if `Shutdown(ctx)` times out, and closes Redis resources idempotently via `sync.Once`.
 - **Structured Logging (`log/slog`) & Secret Redaction:** `*slog.Logger` is injected across layers; `Config.LogValue()` and `Config.String()` redact `RedisURL` credentials so passwords are never printed in startup logs or parse errors.
@@ -191,12 +195,21 @@ Copy `.env.example` to `.env` for local runs (`cp .env.example .env`). Environme
 | `DEFAULT_TOKEN_TTL` | `40` | Positive integer (seconds) | Default token lifetime when `token_ttl` is `0` |
 | `FAIL_OPEN` | `false` | `true` \| `false` | `false` returns `503` on store outage; `true` allows requests |
 | `TRUST_PROXY` | `true` | `true` \| `false` | `true` trusts `X-Forwarded-For` behind a reverse proxy; `false` uses `RemoteAddr` only to prevent IP spoofing |
+| `HTTP_READ_HEADER_TIMEOUT` | `5s` | Positive Go duration | HTTP server read header timeout |
+| `HTTP_READ_TIMEOUT` | `10s` | Positive Go duration | HTTP server read timeout |
+| `HTTP_WRITE_TIMEOUT` | `15s` | Positive Go duration | HTTP server write timeout |
+| `HTTP_IDLE_TIMEOUT` | `60s` | Positive Go duration | HTTP server idle keep-alive timeout |
+
+> **Runtime vs. Startup:** `RATE_BY_IP_*`, `ENABLE_TOKEN_LIMITING`, `DEFAULT_TOKEN_TTL`, `FAIL_OPEN`, `RATE_LIMIT_ALGORITHM`, and `TRUST_PROXY` can be updated live via `PUT /playground/config` or the Playground UI; `PORT`, `STORAGE_TYPE`, `REDIS_URL`, and `HTTP_*_TIMEOUT` are read at startup.
 
 ---
 
 ## HTTP API, Headers & Examples
 
-A full REST Client collection is maintained in [`API/requests.http`](API/requests.http).
+A full REST Client collection is maintained in [`API/requests.http`](API/requests.http). To use it:
+1. Open [`API/requests.http`](API/requests.http) in VS Code with the **REST Client** extension (`humao.rest-client`, pre-installed in the Dev Container).
+2. Adjust `@baseUrl` (defaults to `http://localhost:8080`, or point it to the Live Demo URL) and `@apiKey` (after running the `POST /api-key` request).
+3. Click **`Send Request`** above any `###` block to execute it interactively.
 
 ### Endpoints
 
@@ -237,6 +250,21 @@ curl -i http://localhost:8080/protected
 
 # 3. Request /protected using API_KEY header (overrides IP limit)
 curl -i -H "API_KEY: <generated-token>" http://localhost:8080/protected
+
+# 4. Inspect or update live runtime configuration (without restarting)
+curl -s http://localhost:8080/playground/config
+curl -s -X PUT http://localhost:8080/playground/config \
+  -H "Content-Type: application/json" \
+  -d '{
+    "rate_limit_algorithm": "sliding_window",
+    "fail_open": false,
+    "trust_proxy": true,
+    "rate_by_ip_time_window": 5,
+    "rate_by_ip_max_requests": 4,
+    "rate_by_ip_blocked_duration": 30,
+    "enable_token_limiting": true,
+    "default_token_ttl": 40
+  }'
 ```
 
 **Canonical `429 Too Many Requests` Body:**
@@ -280,9 +308,16 @@ docker compose down
 Requires **Go 1.26.4** (or `GOTOOLCHAIN=auto`) and a running Redis instance (or `STORAGE_TYPE=memory`):
 
 ```bash
+git clone https://github.com/Berchon/rate-limiter.git
+cd rate-limiter
 cp .env.example .env
+make setup-hooks                 # Optional: enable local pre-commit & commit-msg hooks
+
+# Start only Redis in Docker (if using default STORAGE_TYPE=redis)
+docker compose up -d redis
 make run
-# Or with in-memory storage (no Redis required):
+
+# Or run with in-memory storage (no Redis required):
 STORAGE_TYPE=memory go run ./cmd/webapp
 ```
 
@@ -312,6 +347,7 @@ The repository includes a complete **Dev Container** setup under [`.devcontainer
 1. **Compose Reuse:** [`.devcontainer/docker-compose.devcontainer.yml`](.devcontainer/docker-compose.devcontainer.yml) extends [`docker-compose.yml`](docker-compose.yml) to attach directly to the `redis:7-alpine` service network.
 2. **Pinned Tooling ([`.devcontainer/Dockerfile`](.devcontainer/Dockerfile)):**
    - **Go `1.26.4`** (`golang:1.26.4-bookworm`)
+   - **Node.js `22` LTS** (`node:22-bookworm-slim`)
    - **`golangci-lint` `v2.15.0`**
    - **`mockery` `v3.9.2`**
    - **`gopls` `v0.21.1`** & **`dlv` `v1.27.2`**
@@ -328,7 +364,7 @@ Quality is enforced by a multi-layer testing pyramid with **hard >= 85% coverage
 | :--- | :--- | :--- | :--- |
 | **Go Unit Tests** | `make test-unit` | Table-driven tests, `testify/require` & `assert`, `miniredis/v2`, and `mockery v3` `.EXPECT()` mocks across `internal/...` and `cmd/...` (generated `/mock/` excluded) | `-race -covermode=atomic`, **>= 85%** |
 | **Go Integration Tests** | `make test-integration` | End-to-end HTTP router + middleware + usecase + real/emulated store (`tests/integration/`), concurrent `sync.WaitGroup` bursts, IPv6, token fallback, `FAIL_OPEN`/`503`, graceful shutdown, and embedded playground assets | `-race -coverpkg=./internal/...`, **>= 85%** |
-| **Playground JS Tests** | `make test-js` | Zero-dependency Node.js native test runner (`node --test`) covering `api`, `state`, `logic`, `dom`, and `thermometer` modules (`*_test.mjs`) | 100% pass (CI + `pre-commit`) |
+| **Playground JS Tests** | `make test-js` | Zero-dependency Node.js native test runner (`node --test`) covering `api`, `state`, `logic`, `dom`, `runtime_config`, `tooltips`, and `thermometer` modules (`*_test.mjs`) | 100% pass (CI + `pre-commit`) |
 | **Micro-Benchmarks** | `make bench` | `BenchmarkAllowRequest` (`-benchmem`) comparing `InMemoryStore` vs `RedisStore` (`miniredis` or `REDIS_BENCH_ADDR`) across `fixed_window` & `sliding_window` (sequential & parallel) | Throughput (`ns/op`) & allocs (`B/op`, `allocs/op`) |
 | **Live Smoke Scripts** | `scripts/*.sh` | Bash smoke tests for sequential IP limiting, round-robin IP bursts, and mixed IP/token scenarios against a running server | HTTP status & header verification |
 
@@ -362,18 +398,30 @@ Activated via `make setup-hooks` (`git config core.hooksPath .githooks`):
 - **[`docker-compose.yml`](docker-compose.yml):** Orchestrates `redis:7-alpine` (with healthcheck + persistent volume) and `app` (`depends_on: service_healthy`).
 - **[`.dockerignore`](.dockerignore):** Keeps build context minimal by excluding `.git`, coverage files, `.env`, binaries, and local scripts.
 
-### GitHub Actions Workflows & Branch Protection
+### GitHub Actions Workflows, Branching & CD Flow
 - **[`.github/workflows/ci.yml`](.github/workflows/ci.yml):** Runs on `push` and `pull_request` to `dev` and `main`:
   - `lint`: `gofmt`, `golangci-lint`, and **mock drift check** (`make mocks && git diff --exit-code internal/business/usecase/mock`).
   - `unit-tests`: `make test-unit` + coverage table published to `$GITHUB_STEP_SUMMARY`.
   - `integration-tests`: `make test-integration` + coverage table published to `$GITHUB_STEP_SUMMARY`.
   - `playground-js-tests`: Node 22 + `make test-js`.
   - `docker-build`: Docker Buildx build verification with GHA cache.
-- **[`.github/workflows/deploy.yml`](.github/workflows/deploy.yml):** Triggered via `workflow_run` **only after `CI` succeeds**:
-  - `dev` branch -> triggers **Render Staging** deploy hook.
-  - `main` branch -> triggers **Render Production** deploy hook.
+- **[`.github/workflows/deploy.yml`](.github/workflows/deploy.yml):** Triggered via `workflow_run` **only after `CI` completes with `success`** on `push`:
+  - Merge to `dev` -> triggers **Render Staging** deploy hook (`staging` environment).
+  - Merge to `main` -> triggers **Render Production** deploy hook (`production` environment).
 - **[`.github/workflows/ghcr.yml`](.github/workflows/ghcr.yml):** Builds and publishes multi-arch (`linux/amd64`, `linux/arm64`) Docker images to **GitHub Container Registry (`ghcr.io`)** on SemVer release tags (`v*`).
-- **GitHub Repository Rulesets:** Both `dev` and `main` are protected against direct pushes, force-pushes, and deletion, requiring Pull Requests with green CI status checks (`dev` -> `main` promotion + mandatory `main` -> `dev` back-merge).
+- **Branching Model & Repository Rulesets (`dev` & `main`):**
+  - Both `dev` and `main` are protected by GitHub Rulesets against direct pushes, force-pushes, and deletion, requiring Pull Requests with all 5 CI status checks green (`main` also requires branches to be up to date).
+  - **Delivery Lifecycle:** `feature/*` (from `dev`) -> `PR -> dev` -> CI -> **Auto-deploy Staging** -> release promotion `PR dev -> main` (with `CHANGELOG.md` update) -> CI -> **Auto-deploy Production** + tag `vX.Y.Z` (GHCR + GitHub Release).
+  - **Mandatory Back-Merge (`PR main -> dev`):** Immediately after every merge to `main`, a `main -> dev` Pull Request is opened and merged so `dev` receives the `main` merge commit and stays synchronized, preventing branch-up-to-date deadlocks on the next release.
+
+---
+
+## Troubleshooting / Common Issues
+
+- **Render Free-Tier Cold Start:** Free-tier Render web services spin down after inactivity; the first request to `/health` or `/` may take a few seconds while the container wakes up.
+- **Redis TLS (`rediss://`) Connection Failures:** Managed Redis providers (such as Upstash) require TLS. Ensure `REDIS_URL` uses `rediss://` (not `redis://`) and includes valid credentials.
+- **`503 Service Unavailable` on `/protected`:** When `FAIL_OPEN=false` (default) and Redis is unreachable or misconfigured, the middleware fails closed with `503`. Check `/health` logs or temporarily switch to `STORAGE_TYPE=memory` / `FAIL_OPEN=true` for local testing.
+- **Unexpected Shared IP Limits Behind a Proxy:** Ensure `TRUST_PROXY=true` when deployed behind Render/NGINX so `X-Forwarded-For` is honored; set `TRUST_PROXY=false` when exposed directly to untrusted clients to prevent header spoofing.
 
 ---
 
