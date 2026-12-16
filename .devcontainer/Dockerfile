@@ -1,5 +1,8 @@
 FROM golang:1.26.4-bookworm
 
+# Copy Node.js 22 LTS runtime (matching CI) for running Playground JS tests and pre-commit hooks
+COPY --from=node:22-bookworm-slim /usr/local/bin/node /usr/local/bin/node
+
 ARG USERNAME=vscode
 ARG USER_UID=1000
 ARG USER_GID=${USER_UID}
