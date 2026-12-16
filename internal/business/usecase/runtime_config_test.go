@@ -348,8 +348,10 @@ func TestRateLimiterUseCase_WithSource_AppliesUpdatesImmediately(t *testing.T) {
 
 		next := validSettings()
 		next.Algorithm = service.AlgorithmSlidingWindow
+		next.TrustProxy = true
 		require.NoError(t, rc.Update(next))
 
 		assert.Equal(t, service.AlgorithmSlidingWindow, store.alg)
+		assert.True(t, rc.TrustProxy())
 	})
 }

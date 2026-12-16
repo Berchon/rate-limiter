@@ -50,13 +50,15 @@ func initialRuntimeSettings() usecase.RuntimeSettings {
 			EnableTokenLimiting: true,
 			DefaultTokenTTL:     40,
 		},
-		Algorithm: service.AlgorithmFixedWindow,
+		TrustProxy: true,
+		Algorithm:  service.AlgorithmFixedWindow,
 	}
 }
 
 const validUpdateBody = `{
 	"rate_limit_algorithm": "sliding_window",
 	"fail_open": true,
+	"trust_proxy": false,
 	"rate_by_ip_time_window": 20,
 	"rate_by_ip_max_requests": 8,
 	"rate_by_ip_blocked_duration": 45,
@@ -107,6 +109,7 @@ func TestPlaygroundHandler_RuntimeConfig_Get(t *testing.T) {
 			StorageType:             "memory",
 			RateLimitAlgorithm:      "fixed_window",
 			FailOpen:                false,
+			TrustProxy:              true,
 			RateByIPTimeWindow:      5,
 			RateByIPMaxRequests:     2,
 			RateByIPBlockedDuration: 60,
@@ -148,6 +151,7 @@ func TestPlaygroundHandler_RuntimeConfig_Put(t *testing.T) {
 			StorageType:             "memory",
 			RateLimitAlgorithm:      "sliding_window",
 			FailOpen:                true,
+			TrustProxy:              false,
 			RateByIPTimeWindow:      20,
 			RateByIPMaxRequests:     8,
 			RateByIPBlockedDuration: 45,
@@ -156,6 +160,7 @@ func TestPlaygroundHandler_RuntimeConfig_Put(t *testing.T) {
 		}, decodeConfig(t, rec))
 		require.Len(t, rt.updates, 1)
 		assert.Equal(t, service.AlgorithmSlidingWindow, rt.updates[0].Algorithm)
+		assert.False(t, rt.updates[0].TrustProxy)
 	})
 
 	t.Run("normalizes algorithm casing and whitespace", func(t *testing.T) {
@@ -181,7 +186,7 @@ func TestPlaygroundHandler_RuntimeConfig_Put(t *testing.T) {
 		{name: "unknown field", body: strings.Replace(validUpdateBody, `"fail_open"`, `"storage_type": "redis", "fail_open"`, 1), wantStatus: http.StatusBadRequest, wantMsg: "invalid request body"},
 		{name: "wrong type", body: strings.Replace(validUpdateBody, `"fail_open": true`, `"fail_open": "yes"`, 1), wantStatus: http.StatusBadRequest, wantMsg: "invalid request body"},
 		{name: "trailing data", body: validUpdateBody + `{}`, wantStatus: http.StatusBadRequest, wantMsg: "invalid request body"},
-		{name: "missing every field", body: `{}`, wantStatus: http.StatusBadRequest, wantMsg: "missing required fields: rate_limit_algorithm, fail_open, rate_by_ip_time_window, rate_by_ip_max_requests, rate_by_ip_blocked_duration, enable_token_limiting, default_token_ttl"},
+		{name: "missing every field", body: `{}`, wantStatus: http.StatusBadRequest, wantMsg: "missing required fields: rate_limit_algorithm, fail_open, trust_proxy, rate_by_ip_time_window, rate_by_ip_max_requests, rate_by_ip_blocked_duration, enable_token_limiting, default_token_ttl"},
 		{name: "one missing field", body: strings.Replace(validUpdateBody, `"fail_open": true,`, ``, 1), wantStatus: http.StatusBadRequest, wantMsg: "missing required fields: fail_open"},
 		{name: "explicit null counts as missing", body: strings.Replace(validUpdateBody, `"default_token_ttl": 300`, `"default_token_ttl": null`, 1), wantStatus: http.StatusBadRequest, wantMsg: "missing required fields: default_token_ttl"},
 		{name: "body above the size limit", body: `{"rate_limit_algorithm":"` + strings.Repeat("a", maxRuntimeConfigBodyBytes) + `"}`, wantStatus: http.StatusRequestEntityTooLarge, wantMsg: "request body too large"},

@@ -21,8 +21,9 @@ var (
 // RuntimeSettings is the complete set of rate-limit parameters that can be changed while the app is running.
 type RuntimeSettings struct {
 	RateLimiterConfig
-	FailOpen  bool
-	Algorithm service.Algorithm
+	FailOpen   bool
+	TrustProxy bool
+	Algorithm  service.Algorithm
 }
 
 const (
@@ -96,6 +97,11 @@ func (rc *RuntimeConfig) FailOpen() bool {
 	return rc.Snapshot().FailOpen
 }
 
+// TrustProxy reports whether X-Forwarded-For is trusted when resolving the client IP.
+func (rc *RuntimeConfig) TrustProxy() bool {
+	return rc.Snapshot().TrustProxy
+}
+
 // Update validates next and atomically replaces the active settings.
 // Nothing changes when validation or the algorithm switch fails.
 func (rc *RuntimeConfig) Update(next RuntimeSettings) error {
@@ -118,6 +124,7 @@ func (rc *RuntimeConfig) Update(next RuntimeSettings) error {
 		"previous_algorithm", string(previous.Algorithm),
 		"algorithm", string(next.Algorithm),
 		"fail_open", next.FailOpen,
+		"trust_proxy", next.TrustProxy,
 		"ip_time_window_sec", next.IPTimeWindowSec,
 		"ip_max_requests", next.IPMaxRequests,
 		"ip_blocked_duration_sec", next.IPBlockedDuration,

@@ -40,6 +40,7 @@ type PlaygroundConfig struct {
 	StorageType             string `json:"storage_type"`
 	RateLimitAlgorithm      string `json:"rate_limit_algorithm"`
 	FailOpen                bool   `json:"fail_open"`
+	TrustProxy              bool   `json:"trust_proxy"`
 	RateByIPTimeWindow      int    `json:"rate_by_ip_time_window"`
 	RateByIPMaxRequests     int    `json:"rate_by_ip_max_requests"`
 	RateByIPBlockedDuration int    `json:"rate_by_ip_blocked_duration"`

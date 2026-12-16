@@ -61,3 +61,41 @@ func TestNewRateLimitMiddlewareWithPolicy_NilPolicyDefaultsToFailClosed(t *testi
 	require.Equal(t, stdhttp.StatusServiceUnavailable, rr.Code)
 	assert.False(t, nextCalled)
 }
+
+func TestRateLimitMiddleware_TrustProxyPolicyIsEvaluatedPerRequest(t *testing.T) {
+	limiter := usecaseMock.NewMockRateLimiterUseCase(t)
+	limiter.EXPECT().
+		AllowRequest(mock.Anything, "198.51.100.7", "", mock.Anything).
+		Return(&entity.RateLimitDecision{Allowed: true, Limit: 5, Remaining: 4, ResetSeconds: 60}, nil).
+		Once()
+	limiter.EXPECT().
+		AllowRequest(mock.Anything, "192.0.2.1", "", mock.Anything).
+		Return(&entity.RateLimitDecision{Allowed: true, Limit: 5, Remaining: 4, ResetSeconds: 60}, nil).
+		Once()
+
+	var trustProxy atomic.Bool
+	trustProxy.Store(true)
+
+	mw := NewRateLimitMiddlewareWithPolicy(
+		limiter,
+		func() bool { return false },
+		slog.New(slog.NewTextHandler(io.Discard, nil)),
+		WithTrustProxyPolicy(trustProxy.Load),
+		WithTrustProxyPolicy(nil),
+	)
+	newRequest := func() *stdhttp.Request {
+		req := httptest.NewRequest(stdhttp.MethodGet, "/protected", nil)
+		req.RemoteAddr = "192.0.2.1:1234"
+		req.Header.Set("X-Forwarded-For", "198.51.100.7")
+		return req
+	}
+
+	rr, _, nextCalled := executeMiddlewareRequest(mw, newRequest())
+	assert.Equal(t, stdhttp.StatusOK, rr.Code)
+	assert.True(t, nextCalled)
+
+	trustProxy.Store(false)
+	rr, _, nextCalled = executeMiddlewareRequest(mw, newRequest())
+	assert.Equal(t, stdhttp.StatusOK, rr.Code)
+	assert.True(t, nextCalled)
+}
