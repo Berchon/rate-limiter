@@ -137,7 +137,7 @@ func TestDefaultConfigLoads(t *testing.T) {
 func TestApplicationFailsWhenPortIsBusy(t *testing.T) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
-	defer ln.Close()
+	defer func() { _ = ln.Close() }()
 
 	loadConfigWithOptions(t, "", defaultEnvOptions(config.StorageTypeMemory, config.AlgorithmFixedWindow))
 	t.Setenv("PORT", strconv.Itoa(ln.Addr().(*net.TCPAddr).Port))

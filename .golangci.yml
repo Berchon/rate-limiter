@@ -19,7 +19,6 @@ linters:
     paths:
       - ".*_mock\\.go$"
       - "internal/business/usecase/mock"
-      - "tests/integration/"
 
 formatters:
   enable:

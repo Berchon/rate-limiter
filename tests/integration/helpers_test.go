@@ -70,7 +70,7 @@ func freePort(t *testing.T) string {
 
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
-	defer ln.Close()
+	defer func() { _ = ln.Close() }()
 
 	return strconv.Itoa(ln.Addr().(*net.TCPAddr).Port)
 }
@@ -79,7 +79,7 @@ func waitForServer(t *testing.T, url string) {
 	t.Helper()
 
 	require.Eventually(t, func() bool {
-		resp, err := http.Get(url)
+		resp, err := http.Get(url) //nolint:gosec // Test helper polls local ephemeral health endpoint.
 		if err != nil {
 			return false
 		}
