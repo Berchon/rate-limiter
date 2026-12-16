@@ -45,3 +45,11 @@ func (s *fixedWindowStrategy) hasState(key string) bool {
 	_, ok := s.counters[key]
 	return ok
 }
+
+func (s *fixedWindowStrategy) pruneExpired(now time.Time) {
+	for key, entry := range s.counters {
+		if !now.Before(entry.expiresAt) {
+			delete(s.counters, key)
+		}
+	}
+}

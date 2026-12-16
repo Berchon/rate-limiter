@@ -12,6 +12,8 @@ import (
 	"github.com/Berchon/rate-limiter/internal/business/service"
 )
 
+const defaultSweepInterval = time.Minute
+
 var (
 	_ service.LimiterStore      = (*InMemoryStore)(nil)
 	_ service.AlgorithmSwitcher = (*InMemoryStore)(nil)
@@ -23,13 +25,26 @@ type tokenConfigEntry struct {
 }
 
 // InMemoryStore is a concurrency-safe, in-memory implementation of service.LimiterStore
-// that uses lazy expiration instead of background goroutines.
+// that uses lazy expiration and amortized periodic sweeps instead of background goroutines.
 type InMemoryStore struct {
-	mu           sync.Mutex
-	now          func() time.Time
-	strategy     windowStrategy
-	blocked      map[string]time.Time
-	tokenConfigs map[string]tokenConfigEntry
+	mu            sync.Mutex
+	now           func() time.Time
+	strategy      windowStrategy
+	blocked       map[string]time.Time
+	tokenConfigs  map[string]tokenConfigEntry
+	sweepInterval time.Duration
+	nextSweep     time.Time
+}
+
+// Option customizes optional behavior of an InMemoryStore.
+type Option func(*InMemoryStore)
+
+// WithSweepInterval sets how often expired entries are proactively evicted from internal maps.
+// A non-positive interval disables periodic sweeps (falling back to per-key lazy expiration only).
+func WithSweepInterval(interval time.Duration) Option {
+	return func(s *InMemoryStore) {
+		s.sweepInterval = interval
+	}
 }
 
 // NewInMemoryStore creates a new InMemoryStore backed by the system clock using the fixed-window algorithm.
@@ -38,31 +53,38 @@ func NewInMemoryStore() *InMemoryStore {
 }
 
 // NewInMemoryStoreWithAlgorithm creates a new InMemoryStore backed by the system clock and the given algorithm.
-func NewInMemoryStoreWithAlgorithm(alg service.Algorithm) (*InMemoryStore, error) {
+func NewInMemoryStoreWithAlgorithm(alg service.Algorithm, opts ...Option) (*InMemoryStore, error) {
 	strategy, err := newWindowStrategy(alg)
 	if err != nil {
 		return nil, err
 	}
-	return newInMemoryStore(strategy, time.Now), nil
+	return newInMemoryStore(strategy, time.Now, opts...), nil
 }
 
 func newInMemoryStoreWithClock(now func() time.Time) *InMemoryStore {
 	return newInMemoryStore(newFixedWindowStrategy(), now)
 }
 
-func newInMemoryStore(strategy windowStrategy, now func() time.Time) *InMemoryStore {
+func newInMemoryStore(strategy windowStrategy, now func() time.Time, opts ...Option) *InMemoryStore {
 	if now == nil {
 		now = time.Now
 	}
 	if strategy == nil {
 		strategy = newFixedWindowStrategy()
 	}
-	return &InMemoryStore{
-		now:          now,
-		strategy:     strategy,
-		blocked:      make(map[string]time.Time),
-		tokenConfigs: make(map[string]tokenConfigEntry),
+	s := &InMemoryStore{
+		now:           now,
+		strategy:      strategy,
+		blocked:       make(map[string]time.Time),
+		tokenConfigs:  make(map[string]tokenConfigEntry),
+		sweepInterval: defaultSweepInterval,
 	}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(s)
+		}
+	}
+	return s
 }
 
 // SaveTokenConfig persists a token configuration in memory with lazy TTL expiration.
@@ -79,11 +101,14 @@ func (s *InMemoryStore) SaveTokenConfig(ctx context.Context, cfg *entity.TokenCo
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	now := s.currentTime()
+	s.sweepExpiredLocked(now)
+
 	stored := *cfg
 	stored.Token = rawToken
 	s.tokenConfigs[entity.TokenKey(rawToken).String()] = tokenConfigEntry{
 		cfg:       stored,
-		expiresAt: s.currentTime().Add(secondsToDuration(cfg.TokenTTLSeconds)),
+		expiresAt: now.Add(secondsToDuration(cfg.TokenTTLSeconds)),
 	}
 	return nil
 }
@@ -102,7 +127,10 @@ func (s *InMemoryStore) GetConfigByToken(ctx context.Context, token string) (*en
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	return s.activeTokenConfigLocked(entity.TokenKey(rawToken).String(), s.currentTime()), nil
+	now := s.currentTime()
+	s.sweepExpiredLocked(now)
+
+	return s.activeTokenConfigLocked(entity.TokenKey(rawToken).String(), now), nil
 }
 
 // AddRequest atomically evaluates block state, increments the request counter within the window,
@@ -124,6 +152,7 @@ func (s *InMemoryStore) AddRequest(
 	defer s.mu.Unlock()
 
 	now := s.currentTime()
+	s.sweepExpiredLocked(now)
 	k := key.String()
 
 	if remaining, blocked := s.activeBlockRemainingLocked(k, now); blocked {
@@ -146,12 +175,18 @@ func (s *InMemoryStore) Block(ctx context.Context, key entity.LimiterKey, durati
 	if durationSec <= 0 {
 		return fmt.Errorf("blocking key %s: duration must be positive, got %d", key.String(), durationSec)
 	}
+	if durationSec > entity.MaxPolicySeconds {
+		return fmt.Errorf("blocking key %s: duration exceeds maximum %d, got %d", key.String(), entity.MaxPolicySeconds, durationSec)
+	}
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	now := s.currentTime()
+	s.sweepExpiredLocked(now)
+
 	k := key.String()
-	s.setBlockLocked(k, s.currentTime(), durationSec)
+	s.setBlockLocked(k, now, durationSec)
 	s.strategy.delete(k)
 	return nil
 }
@@ -165,7 +200,10 @@ func (s *InMemoryStore) IsBlocked(ctx context.Context, key entity.LimiterKey) (s
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if remaining, blocked := s.activeBlockRemainingLocked(key.String(), s.currentTime()); blocked {
+	now := s.currentTime()
+	s.sweepExpiredLocked(now)
+
+	if remaining, blocked := s.activeBlockRemainingLocked(key.String(), now); blocked {
 		return service.BlockStatus{
 			Blocked:          true,
 			RemainingSeconds: remaining,
@@ -206,6 +244,32 @@ func (s *InMemoryStore) SetAlgorithm(alg service.Algorithm) error {
 
 func (s *InMemoryStore) currentTime() time.Time {
 	return s.now()
+}
+
+func (s *InMemoryStore) sweepExpiredLocked(now time.Time) {
+	if s.sweepInterval <= 0 {
+		return
+	}
+	if s.nextSweep.IsZero() {
+		s.nextSweep = now.Add(s.sweepInterval)
+		return
+	}
+	if now.Before(s.nextSweep) {
+		return
+	}
+
+	for key, blockedUntil := range s.blocked {
+		if !now.Before(blockedUntil) {
+			delete(s.blocked, key)
+		}
+	}
+	for key, entry := range s.tokenConfigs {
+		if !now.Before(entry.expiresAt) {
+			delete(s.tokenConfigs, key)
+		}
+	}
+	s.strategy.pruneExpired(now)
+	s.nextSweep = now.Add(s.sweepInterval)
 }
 
 func (s *InMemoryStore) activeTokenConfigLocked(key string, now time.Time) *entity.TokenConfig {

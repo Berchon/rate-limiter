@@ -171,11 +171,14 @@ func TestValidateRateLimitPolicy(t *testing.T) {
 	}{
 		{name: "valid with zero block", maxRequests: 1, timeWindowSec: 1, blockedDuration: 0},
 		{name: "valid with positive block", maxRequests: 100, timeWindowSec: 60, blockedDuration: 300},
+		{name: "valid at upper duration bounds", maxRequests: 100, timeWindowSec: entity.MaxPolicySeconds, blockedDuration: entity.MaxPolicySeconds},
 		{name: "zero maxRequests", maxRequests: 0, timeWindowSec: 10, blockedDuration: 5, wantErrContains: "maxRequests must be positive"},
 		{name: "negative maxRequests", maxRequests: -2, timeWindowSec: 10, blockedDuration: 5, wantErrContains: "maxRequests must be positive"},
-		{name: "zero timeWindowSec", maxRequests: 5, timeWindowSec: 0, blockedDuration: 5, wantErrContains: "timeWindowSec must be positive"},
-		{name: "negative timeWindowSec", maxRequests: 5, timeWindowSec: -1, blockedDuration: 5, wantErrContains: "timeWindowSec must be positive"},
-		{name: "negative blockedDuration", maxRequests: 5, timeWindowSec: 10, blockedDuration: -1, wantErrContains: "blockedDuration cannot be negative"},
+		{name: "zero timeWindowSec", maxRequests: 5, timeWindowSec: 0, blockedDuration: 5, wantErrContains: "timeWindowSec must be between 1 and"},
+		{name: "negative timeWindowSec", maxRequests: 5, timeWindowSec: -1, blockedDuration: 5, wantErrContains: "timeWindowSec must be between 1 and"},
+		{name: "timeWindowSec exceeds max", maxRequests: 5, timeWindowSec: entity.MaxPolicySeconds + 1, blockedDuration: 5, wantErrContains: "timeWindowSec must be between 1 and"},
+		{name: "negative blockedDuration", maxRequests: 5, timeWindowSec: 10, blockedDuration: -1, wantErrContains: "blockedDuration must be between 0 and"},
+		{name: "blockedDuration exceeds max", maxRequests: 5, timeWindowSec: 10, blockedDuration: entity.MaxPolicySeconds + 1, wantErrContains: "blockedDuration must be between 0 and"},
 	}
 
 	for _, tc := range tests {
@@ -205,9 +208,11 @@ func TestValidateTokenPolicy(t *testing.T) {
 	}{
 		{name: "valid minimum policy with zero block", timeWindow: 1, maxRequests: 1, blockedDuration: 0, tokenTTL: 1},
 		{name: "valid policy with positive block", timeWindow: 60, maxRequests: 100, blockedDuration: 300, tokenTTL: 3600},
+		{name: "valid at upper TTL bound", timeWindow: 60, maxRequests: 100, blockedDuration: 300, tokenTTL: entity.MaxPolicySeconds},
 		{name: "invalid window policy delegates to ValidateRateLimitPolicy", timeWindow: 10, maxRequests: 0, blockedDuration: 10, tokenTTL: 60, wantErrContains: "maxRequests must be positive"},
-		{name: "zero token TTL", timeWindow: 10, maxRequests: 5, blockedDuration: 10, tokenTTL: 0, wantErrContains: "token TTL must be positive"},
-		{name: "negative token TTL", timeWindow: 10, maxRequests: 5, blockedDuration: 10, tokenTTL: -10, wantErrContains: "token TTL must be positive"},
+		{name: "zero token TTL", timeWindow: 10, maxRequests: 5, blockedDuration: 10, tokenTTL: 0, wantErrContains: "token TTL must be between 1 and"},
+		{name: "negative token TTL", timeWindow: 10, maxRequests: 5, blockedDuration: 10, tokenTTL: -10, wantErrContains: "token TTL must be between 1 and"},
+		{name: "token TTL exceeds max", timeWindow: 10, maxRequests: 5, blockedDuration: 10, tokenTTL: entity.MaxPolicySeconds + 1, wantErrContains: "token TTL must be between 1 and"},
 	}
 
 	for _, tc := range tests {
