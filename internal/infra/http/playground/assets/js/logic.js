@@ -8,6 +8,13 @@ export function sanitizeTokenInput(token) {
   return String(token || "").replace(/[\r\n]+/g, "").trim();
 }
 
+export function formatEnvVersionBadge(environment, version) {
+  return [environment, version]
+    .map((v) => String(v || "").trim())
+    .filter(Boolean)
+    .join(" · ");
+}
+
 export function isTokenExpired(knownToken, nowMs) {
   return Boolean(knownToken && Number.isFinite(knownToken.expiresAtMs) && knownToken.expiresAtMs <= nowMs);
 }
@@ -18,22 +25,28 @@ export function clampBurstCount(rawValue) {
   return Math.min(50, n);
 }
 
-export function buildCurlCommand({ origin, toggleOn, token }) {
+export function buildCurlCommand({ origin, toggleOn, token, clientIP = "" }) {
   const base = origin && origin !== "null" ? origin : "";
   const url = `${base}/protected`;
+  const parts = ["curl -i"];
 
-  if (!toggleOn) {
-    return `curl -i ${url}`;
+  const cleanedIP = sanitizeTokenInput(clientIP);
+  if (cleanedIP !== "") {
+    parts.push(`-H '${escapePosixSingleQuoted(`X-Forwarded-For: ${cleanedIP}`)}'`);
   }
 
-  const trimmed = sanitizeTokenInput(token);
-  const displayToken = trimmed !== "" ? trimmed : "<paste-or-generate-token>";
-  const safeHeader = escapePosixSingleQuoted(`API_KEY: ${displayToken}`);
-  return `curl -i -H '${safeHeader}' ${url}`;
+  if (toggleOn) {
+    const trimmed = sanitizeTokenInput(token);
+    const displayToken = trimmed !== "" ? trimmed : "<paste-or-generate-token>";
+    parts.push(`-H '${escapePosixSingleQuoted(`API_KEY: ${displayToken}`)}'`);
+  }
+
+  parts.push(url);
+  return parts.join(" ");
 }
 
 export function resolvePolicyBanner({ toggleOn, token, tokenLimitingEnabled, isKnownExpired }) {
-  const trimmed = String(token || "").trim();
+  const trimmed = sanitizeTokenInput(token);
 
   if (toggleOn && trimmed === "") {
     return {
@@ -75,7 +88,7 @@ export function resolvePolicyBanner({ toggleOn, token, tokenLimitingEnabled, isK
 }
 
 export function resolveTokenMeta({ token, knownToken, nowMs }) {
-  const trimmed = String(token || "").trim();
+  const trimmed = sanitizeTokenInput(token);
 
   if (trimmed === "") {
     return {
@@ -104,20 +117,28 @@ export function resolveTokenMeta({ token, knownToken, nowMs }) {
   };
 }
 
-export function resolveActiveBucketKey({ toggleOn, token, tokenLimitingEnabled, knownToken, nowMs }) {
+export function resolveActiveBucketKey({ toggleOn, token, tokenLimitingEnabled, knownToken, nowMs, clientIP = "", trustProxy = true }) {
   const trimmed = sanitizeTokenInput(token);
-  if (!toggleOn || trimmed === "" || !tokenLimitingEnabled) {
+  const ipKey = () => {
+    const cleanedIP = sanitizeTokenInput(clientIP);
+    if (trustProxy && cleanedIP !== "") {
+      return `ip:${cleanedIP}`;
+    }
     return "ip";
+  };
+
+  if (!toggleOn || trimmed === "" || !tokenLimitingEnabled) {
+    return ipKey();
   }
 
   if (isTokenExpired(knownToken, nowMs)) {
-    return "ip";
+    return ipKey();
   }
 
   return `token:${trimmed}`;
 }
 
-export function resolveEffectiveBucket({ bucketKey, knownToken, ipMaxConfigured, limitHeader }) {
+export function resolveEffectiveBucket({ bucketKey, knownToken, ipMaxConfigured, limitHeader, fallbackBucket = "ip" }) {
   const fellBackToIP =
     bucketKey.startsWith("token:") &&
     Boolean(knownToken) &&
@@ -129,7 +150,7 @@ export function resolveEffectiveBucket({ bucketKey, knownToken, ipMaxConfigured,
     knownToken.maxRequests !== ipMaxConfigured;
 
   if (fellBackToIP) {
-    return { bucket: "ip", expiredOnServer: true };
+    return { bucket: fallbackBucket, expiredOnServer: true };
   }
 
   return { bucket: bucketKey, expiredOnServer: false };
@@ -141,17 +162,26 @@ export function resolveStreamMode({ toggleOn, token, bucket }) {
     return "IP";
   }
 
-  if (bucket === "ip") {
+  if (bucket === "ip" || bucket.startsWith("ip:")) {
     return "IP (fallback)";
   }
 
   return "TOKEN";
 }
 
-function parseOptionalNumber(raw) {
+export function parseOptionalNumber(raw) {
   if (raw === null || raw === undefined) return NaN;
   if (typeof raw === "string" && raw.trim() === "") return NaN;
   return Number(raw);
+}
+
+export function readRateLimitHeaders(headers) {
+  return {
+    limit: headers.get("X-RateLimit-Limit"),
+    remaining: headers.get("X-RateLimit-Remaining"),
+    reset: headers.get("X-RateLimit-Reset"),
+    retryAfter: headers.get("Retry-After")
+  };
 }
 
 export function computeQuotaUsage(limitHeader, remainingHeader) {

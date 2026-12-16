@@ -202,46 +202,52 @@ func TestCreateAPIKeyValidation(t *testing.T) {
 				})
 			}
 
-			t.Run("malformed JSON body", func(t *testing.T) {
-				req := httptest.NewRequest(http.MethodPost, "/api-key", bytes.NewBufferString("{not-json"))
-				rr := httptest.NewRecorder()
-				env.router.ServeHTTP(rr, req)
+			rawBodyCases := []struct {
+				name       string
+				body       string
+				wantStatus int
+			}{
+				{
+					name:       "malformed JSON body",
+					body:       "{not-json",
+					wantStatus: http.StatusBadRequest,
+				},
+				{
+					name:       "unknown JSON fields",
+					body:       `{"time_window":5,"max_requests":5,"blocked_duration":5,"token_ttl":10,"extra":1}`,
+					wantStatus: http.StatusBadRequest,
+				},
+				{
+					name:       "trailing JSON data",
+					body:       `{"time_window":5,"max_requests":5,"blocked_duration":5,"token_ttl":10}{"extra":1}`,
+					wantStatus: http.StatusBadRequest,
+				},
+				{
+					name:       "empty body",
+					body:       "",
+					wantStatus: http.StatusBadRequest,
+				},
+				{
+					name:       "oversized body returns 413",
+					body:       `{"time_window":5,"max_requests":5,"blocked_duration":5,"token_ttl":10,"pad":"` + strings.Repeat("a", (1<<20)+64) + `"}`,
+					wantStatus: http.StatusRequestEntityTooLarge,
+				},
+			}
 
-				assert.Equal(t, http.StatusBadRequest, rr.Code)
-			})
+			for _, tc := range rawBodyCases {
+				t.Run(tc.name, func(t *testing.T) {
+					var req *http.Request
+					if tc.body == "" {
+						req = httptest.NewRequest(http.MethodPost, "/api-key", http.NoBody)
+					} else {
+						req = httptest.NewRequest(http.MethodPost, "/api-key", bytes.NewBufferString(tc.body))
+					}
+					rr := httptest.NewRecorder()
+					env.router.ServeHTTP(rr, req)
 
-			t.Run("unknown JSON fields", func(t *testing.T) {
-				req := httptest.NewRequest(http.MethodPost, "/api-key", bytes.NewBufferString(`{"time_window":5,"max_requests":5,"blocked_duration":5,"token_ttl":10,"extra":1}`))
-				rr := httptest.NewRecorder()
-				env.router.ServeHTTP(rr, req)
-
-				assert.Equal(t, http.StatusBadRequest, rr.Code)
-			})
-
-			t.Run("trailing JSON data", func(t *testing.T) {
-				req := httptest.NewRequest(http.MethodPost, "/api-key", bytes.NewBufferString(`{"time_window":5,"max_requests":5,"blocked_duration":5,"token_ttl":10}{"extra":1}`))
-				rr := httptest.NewRecorder()
-				env.router.ServeHTTP(rr, req)
-
-				assert.Equal(t, http.StatusBadRequest, rr.Code)
-			})
-
-			t.Run("empty body", func(t *testing.T) {
-				req := httptest.NewRequest(http.MethodPost, "/api-key", http.NoBody)
-				rr := httptest.NewRecorder()
-				env.router.ServeHTTP(rr, req)
-
-				assert.Equal(t, http.StatusBadRequest, rr.Code)
-			})
-
-			t.Run("oversized body returns 413", func(t *testing.T) {
-				oversized := `{"time_window":5,"max_requests":5,"blocked_duration":5,"token_ttl":10,"pad":"` + strings.Repeat("a", (1<<20)+64) + `"}`
-				req := httptest.NewRequest(http.MethodPost, "/api-key", bytes.NewBufferString(oversized))
-				rr := httptest.NewRecorder()
-				env.router.ServeHTTP(rr, req)
-
-				assert.Equal(t, http.StatusRequestEntityTooLarge, rr.Code)
-			})
+					assert.Equal(t, tc.wantStatus, rr.Code)
+				})
+			}
 		})
 	}
 }

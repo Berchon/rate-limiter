@@ -16,8 +16,6 @@ import (
 )
 
 const (
-	keyPrefixIP       = "ip"
-	keyPrefixToken    = "token"
 	tokenByteLength   = 16
 	reasonBlocked     = "blocked"
 	reasonLimitExceed = "rate limit exceeded"
@@ -43,18 +41,41 @@ type RateLimiterConfig struct {
 }
 
 type resolvedPolicy struct {
-	key entity.LimiterKey
-	cfg *entity.TokenConfig
+	key                entity.LimiterKey
+	maxRequests        int
+	timeWindowSec      int
+	blockedDurationSec int
+}
+
+// ConfigSource provides the rate-limiter settings in effect at the moment of each evaluation.
+type ConfigSource interface {
+	Current() RateLimiterConfig
 }
 
 type rateLimiterUseCase struct {
 	store  service.LimiterStore
 	cfg    RateLimiterConfig
+	source ConfigSource
 	logger *slog.Logger
 }
 
-// NewRateLimiterUseCase creates a new RateLimiterUseCase with the given store, configuration, and logger.
+// NewRateLimiterUseCase creates a new RateLimiterUseCase with the given store, fixed configuration, and logger.
 func NewRateLimiterUseCase(store service.LimiterStore, cfg RateLimiterConfig, logger *slog.Logger) RateLimiterUseCase {
+	return newRateLimiterUseCase(store, cfg, nil, logger)
+}
+
+// NewRateLimiterUseCaseWithSource creates a RateLimiterUseCase that reads its settings from source on every call,
+// allowing them to change while the application is running.
+func NewRateLimiterUseCaseWithSource(store service.LimiterStore, source ConfigSource, logger *slog.Logger) RateLimiterUseCase {
+	return newRateLimiterUseCase(store, RateLimiterConfig{}, source, logger)
+}
+
+func newRateLimiterUseCase(
+	store service.LimiterStore,
+	cfg RateLimiterConfig,
+	source ConfigSource,
+	logger *slog.Logger,
+) RateLimiterUseCase {
 	if logger == nil {
 		logger = slog.Default()
 	}
@@ -62,8 +83,16 @@ func NewRateLimiterUseCase(store service.LimiterStore, cfg RateLimiterConfig, lo
 	return &rateLimiterUseCase{
 		store:  store,
 		cfg:    cfg,
+		source: source,
 		logger: logger,
 	}
+}
+
+func (uc *rateLimiterUseCase) currentConfig() RateLimiterConfig {
+	if uc.source != nil {
+		return uc.source.Current()
+	}
+	return uc.cfg
 }
 
 // CreateToken generates a new API token and persists its rate-limit policy in the store.
@@ -77,7 +106,7 @@ func (uc *rateLimiterUseCase) CreateToken(
 	}
 
 	effectiveTTL := uc.resolveTokenTTL(tokenTTL)
-	if err := validateTokenPolicy(timeWindow, maxRequests, blockedDuration, effectiveTTL); err != nil {
+	if err := entity.ValidateTokenPolicy(timeWindow, maxRequests, blockedDuration, effectiveTTL); err != nil {
 		return nil, fmt.Errorf("creating token: %w", err)
 	}
 
@@ -92,7 +121,7 @@ func (uc *rateLimiterUseCase) CreateToken(
 		return nil, fmt.Errorf("saving token config: %w", err)
 	}
 
-	uc.logger.Info("api token created",
+	uc.logger.InfoContext(ctx, "api token created",
 		"time_window_sec", cfg.TimeWindowSeconds,
 		"max_requests", cfg.MaxRequests,
 		"blocked_duration_sec", cfg.BlockedDurationSeconds,
@@ -125,9 +154,9 @@ func (uc *rateLimiterUseCase) AllowRequest(
 		ctx,
 		policy.key,
 		now.UnixMilli(),
-		policy.cfg.MaxRequests,
-		policy.cfg.TimeWindowSeconds,
-		policy.cfg.BlockedDurationSeconds,
+		policy.maxRequests,
+		policy.timeWindowSec,
+		policy.blockedDurationSec,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("recording request: %w", err)
@@ -153,7 +182,8 @@ func (uc *rateLimiterUseCase) IsBlocked(ctx context.Context, key entity.LimiterK
 func (uc *rateLimiterUseCase) resolvePolicy(ctx context.Context, ip, token string) (resolvedPolicy, error) {
 	canonicalIP := strings.TrimSpace(ip)
 	canonicalToken := entity.NormalizeTokenID(token)
-	if uc.cfg.EnableTokenLimiting && canonicalToken != "" {
+	cfg := uc.currentConfig()
+	if cfg.EnableTokenLimiting && canonicalToken != "" {
 		policy, found, err := uc.resolveTokenPolicy(ctx, canonicalToken)
 		if err != nil {
 			return resolvedPolicy{}, err
@@ -162,10 +192,12 @@ func (uc *rateLimiterUseCase) resolvePolicy(ctx context.Context, ip, token strin
 			return policy, nil
 		}
 
-		uc.logger.Debug("token not found or expired, falling back to ip policy", "ip", canonicalIP)
+		if uc.logger.Enabled(ctx, slog.LevelDebug) {
+			uc.logger.DebugContext(ctx, "token not found or expired, falling back to ip policy", "ip", canonicalIP)
+		}
 	}
 
-	return uc.ipPolicy(canonicalIP), nil
+	return uc.ipPolicy(ctx, cfg, canonicalIP), nil
 }
 
 func (uc *rateLimiterUseCase) resolveTokenPolicy(ctx context.Context, token string) (resolvedPolicy, bool, error) {
@@ -177,36 +209,39 @@ func (uc *rateLimiterUseCase) resolveTokenPolicy(ctx context.Context, token stri
 		return resolvedPolicy{}, false, nil
 	}
 
-	uc.logger.Debug("rate limit policy resolved",
-		"key_type", keyPrefixToken,
-		"max_requests", cfg.MaxRequests,
-		"time_window_sec", cfg.TimeWindowSeconds,
-	)
+	if uc.logger.Enabled(ctx, slog.LevelDebug) {
+		uc.logger.DebugContext(ctx, "rate limit policy resolved",
+			"key_type", entity.KeyPrefixToken,
+			"max_requests", cfg.MaxRequests,
+			"time_window_sec", cfg.TimeWindowSeconds,
+		)
+	}
 
 	return resolvedPolicy{
-		key: *entity.NewLimiterKey(keyPrefixToken, token),
-		cfg: cfg,
+		key:                entity.TokenKey(token),
+		maxRequests:        cfg.MaxRequests,
+		timeWindowSec:      cfg.TimeWindowSeconds,
+		blockedDurationSec: cfg.BlockedDurationSeconds,
 	}, true, nil
 }
 
-func (uc *rateLimiterUseCase) ipPolicy(ip string) resolvedPolicy {
+func (uc *rateLimiterUseCase) ipPolicy(ctx context.Context, limits RateLimiterConfig, ip string) resolvedPolicy {
 	canonicalIP := strings.TrimSpace(ip)
-	cfg := &entity.TokenConfig{
-		MaxRequests:            uc.cfg.IPMaxRequests,
-		TimeWindowSeconds:      uc.cfg.IPTimeWindowSec,
-		BlockedDurationSeconds: uc.cfg.IPBlockedDuration,
+
+	if uc.logger.Enabled(ctx, slog.LevelDebug) {
+		uc.logger.DebugContext(ctx, "rate limit policy resolved",
+			"key_type", entity.KeyPrefixIP,
+			"ip", canonicalIP,
+			"max_requests", limits.IPMaxRequests,
+			"time_window_sec", limits.IPTimeWindowSec,
+		)
 	}
 
-	uc.logger.Debug("rate limit policy resolved",
-		"key_type", keyPrefixIP,
-		"ip", canonicalIP,
-		"max_requests", cfg.MaxRequests,
-		"time_window_sec", cfg.TimeWindowSeconds,
-	)
-
 	return resolvedPolicy{
-		key: *entity.NewLimiterKey(keyPrefixIP, canonicalIP),
-		cfg: cfg,
+		key:                entity.LimiterKey{Prefix: entity.KeyPrefixIP, Value: canonicalIP},
+		maxRequests:        limits.IPMaxRequests,
+		timeWindowSec:      limits.IPTimeWindowSec,
+		blockedDurationSec: limits.IPBlockedDuration,
 	}
 }
 
@@ -221,14 +256,16 @@ func (uc *rateLimiterUseCase) checkBlocked(ctx context.Context, policy resolvedP
 		return nil, nil
 	}
 
-	uc.logger.Debug("request rejected: key is blocked",
-		"key_type", policy.key.Prefix,
-		"retry_after_sec", status.RemainingSeconds,
-	)
+	if uc.logger.Enabled(ctx, slog.LevelDebug) {
+		uc.logger.DebugContext(ctx, "request rejected: key is blocked",
+			"key_type", policy.key.Prefix,
+			"retry_after_sec", status.RemainingSeconds,
+		)
+	}
 
 	return &entity.RateLimitDecision{
 		Allowed:           false,
-		Limit:             policy.cfg.MaxRequests,
+		Limit:             policy.maxRequests,
 		Remaining:         0,
 		ResetSeconds:      int64(status.RemainingSeconds),
 		RetryAfterSeconds: status.RemainingSeconds,
@@ -242,25 +279,28 @@ func (uc *rateLimiterUseCase) buildDecision(
 	result service.AddRequestResult,
 ) (*entity.RateLimitDecision, error) {
 	if result.Allowed {
-		return uc.buildAllowedDecision(policy, result), nil
+		return uc.buildAllowedDecision(ctx, policy, result), nil
 	}
 
 	return uc.buildRejectedDecision(ctx, policy, result)
 }
 
 func (uc *rateLimiterUseCase) buildAllowedDecision(
+	ctx context.Context,
 	policy resolvedPolicy,
 	result service.AddRequestResult,
 ) *entity.RateLimitDecision {
-	uc.logger.Debug("request allowed",
-		"key_type", policy.key.Prefix,
-		"remaining", result.Remaining,
-		"reset_sec", result.ResetSeconds,
-	)
+	if uc.logger.Enabled(ctx, slog.LevelDebug) {
+		uc.logger.DebugContext(ctx, "request allowed",
+			"key_type", policy.key.Prefix,
+			"remaining", result.Remaining,
+			"reset_sec", result.ResetSeconds,
+		)
+	}
 
 	return &entity.RateLimitDecision{
 		Allowed:           true,
-		Limit:             policy.cfg.MaxRequests,
+		Limit:             policy.maxRequests,
 		Remaining:         result.Remaining,
 		ResetSeconds:      result.ResetSeconds,
 		RetryAfterSeconds: 0,
@@ -278,14 +318,16 @@ func (uc *rateLimiterUseCase) buildRejectedDecision(
 		return nil, err
 	}
 
-	uc.logger.Debug("request rejected: rate limit exceeded",
-		"key_type", policy.key.Prefix,
-		"retry_after_sec", retryAfter,
-	)
+	if uc.logger.Enabled(ctx, slog.LevelDebug) {
+		uc.logger.DebugContext(ctx, "request rejected: rate limit exceeded",
+			"key_type", policy.key.Prefix,
+			"retry_after_sec", retryAfter,
+		)
+	}
 
 	return &entity.RateLimitDecision{
 		Allowed:           false,
-		Limit:             policy.cfg.MaxRequests,
+		Limit:             policy.maxRequests,
 		Remaining:         0,
 		ResetSeconds:      resetSec,
 		RetryAfterSeconds: retryAfter,
@@ -306,11 +348,11 @@ func (uc *rateLimiterUseCase) ensureBlocked(
 		return result.RetryAfterSeconds, resetSec, nil
 	}
 
-	if policy.cfg.BlockedDurationSeconds > 0 {
-		if err := uc.store.Block(ctx, policy.key, policy.cfg.BlockedDurationSeconds); err != nil {
+	if policy.blockedDurationSec > 0 {
+		if err := uc.store.Block(ctx, policy.key, policy.blockedDurationSec); err != nil {
 			return 0, 0, fmt.Errorf("applying block: %w", err)
 		}
-		return policy.cfg.BlockedDurationSeconds, int64(policy.cfg.BlockedDurationSeconds), nil
+		return policy.blockedDurationSec, int64(policy.blockedDurationSec), nil
 	}
 
 	return 0, result.ResetSeconds, nil
@@ -318,25 +360,9 @@ func (uc *rateLimiterUseCase) ensureBlocked(
 
 func (uc *rateLimiterUseCase) resolveTokenTTL(requestedTTL int) int {
 	if requestedTTL <= 0 {
-		return uc.cfg.DefaultTokenTTL
+		return uc.currentConfig().DefaultTokenTTL
 	}
 	return requestedTTL
-}
-
-func validateTokenPolicy(timeWindow, maxRequests, blockedDuration, tokenTTL int) error {
-	if timeWindow <= 0 {
-		return fmt.Errorf("time window must be positive, got %d", timeWindow)
-	}
-	if maxRequests <= 0 {
-		return fmt.Errorf("max requests must be positive, got %d", maxRequests)
-	}
-	if blockedDuration < 0 {
-		return fmt.Errorf("blocked duration cannot be negative, got %d", blockedDuration)
-	}
-	if tokenTTL <= 0 {
-		return fmt.Errorf("token TTL must be positive, got %d", tokenTTL)
-	}
-	return nil
 }
 
 func generateToken() (string, error) {

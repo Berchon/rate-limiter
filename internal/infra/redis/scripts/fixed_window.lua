@@ -10,8 +10,8 @@
 --
 -- Returns: {allowed (0|1), remaining, resetSeconds, retryAfterSeconds}
 
-local function pttlToSeconds(pttlMs)
-	return math.max(1, math.ceil(pttlMs / 1000))
+local function msToSeconds(ms)
+	return math.max(1, math.ceil(ms / 1000))
 end
 
 local function handleOrphanBlock(blockedKey, blockedDurationSec)
@@ -26,7 +26,7 @@ end
 local function checkBlockStatus(blockedKey, blockedDurationSec)
 	local blockPTTL = redis.call("PTTL", blockedKey)
 	if blockPTTL > 0 then
-		local retryAfter = pttlToSeconds(blockPTTL)
+		local retryAfter = msToSeconds(blockPTTL)
 		return {0, 0, retryAfter, retryAfter}
 	end
 	if blockPTTL == -1 then
@@ -42,7 +42,7 @@ local function incrementWindowCounter(countKey, timeWindowSec)
 		redis.call("EXPIRE", countKey, timeWindowSec)
 		countPTTL = timeWindowSec * 1000
 	end
-	return count, pttlToSeconds(countPTTL)
+	return count, msToSeconds(countPTTL)
 end
 
 local function handleLimitExceeded(countKey, blockedKey, blockedDurationSec, resetSec)

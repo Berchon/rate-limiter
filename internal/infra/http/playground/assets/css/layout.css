@@ -90,6 +90,18 @@
   color: var(--text-secondary);
 }
 
+.env-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-inset);
+}
+
 /* Runtime Strip */
 .runtime-strip {
   display: grid;
@@ -109,6 +121,15 @@
   position: relative;
   overflow: hidden;
   transition: border-color 140ms var(--ease-snap), background-color 140ms var(--ease-snap);
+}
+
+.runtime-chip-editable {
+  cursor: pointer;
+}
+
+.runtime-chip-editable:hover {
+  border-color: rgba(139, 92, 246, 0.55);
+  background: var(--surface-elevated);
 }
 
 .runtime-chip::before {

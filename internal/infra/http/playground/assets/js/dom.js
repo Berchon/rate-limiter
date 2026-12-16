@@ -1,13 +1,16 @@
 export function queryElements() {
   return {
+    envVersionBadge: document.getElementById("env-version-badge"),
     healthBadge: document.getElementById("health-badge"),
     healthText: document.getElementById("health-text"),
     btnHealth: document.getElementById("btn-health"),
     cfgStorage: document.getElementById("cfg-storage"),
     cfgAlgorithm: document.getElementById("cfg-algorithm"),
     cfgFailPolicy: document.getElementById("cfg-fail-policy"),
+    cfgTrustProxy: document.getElementById("cfg-trust-proxy"),
     cfgIpLimit: document.getElementById("cfg-ip-limit"),
     cfgTokenLimiting: document.getElementById("cfg-token-limiting"),
+    editableChips: document.querySelectorAll(".runtime-chip-editable"),
     policyBanner: document.getElementById("policy-banner"),
     policyTitle: document.getElementById("policy-title"),
     policyDesc: document.getElementById("policy-desc"),
@@ -27,6 +30,8 @@ export function queryElements() {
     modeConc: document.getElementById("mode-conc"),
     inputBurst: document.getElementById("input-burst"),
     btnBurst: document.getElementById("btn-burst"),
+    inputClientIp: document.getElementById("input-client-ip"),
+    btnClearIp: document.getElementById("btn-clear-ip"),
     curlPreview: document.getElementById("curl-preview"),
     btnCopyCurl: document.getElementById("btn-copy-curl"),
     quotaSummary: document.getElementById("quota-summary"),
@@ -46,7 +51,34 @@ export function queryElements() {
     count429: document.getElementById("count-429"),
     countErr: document.getElementById("count-err"),
     requestLog: document.getElementById("request-log"),
-    btnClearLog: document.getElementById("btn-clear-log")
+    btnClearLog: document.getElementById("btn-clear-log"),
+    ...queryRuntimeConfigElements()
+  };
+}
+
+function queryRuntimeConfigElements() {
+  return {
+    rcCard: document.getElementById("rc-card"),
+    rcToggle: document.getElementById("rc-toggle"),
+    rcBody: document.getElementById("rc-body"),
+    runtimeForm: document.getElementById("runtime-form"),
+    rcStepButtons: document.querySelectorAll(".stepper-btn"),
+    rcPanels: document.querySelectorAll(".rc-panel"),
+    rcApply: document.getElementById("rc-apply"),
+    rcReset: document.getElementById("rc-reset"),
+    rcStatus: document.getElementById("rc-status"),
+    rcReview: document.getElementById("rc-review"),
+    rcAlgButtons: document.querySelectorAll(".rc-alg-btn"),
+    rcAlgHint: document.getElementById("rc-alg-hint"),
+    rcInputs: {
+      rate_by_ip_time_window: document.getElementById("rc-ip-window"),
+      rate_by_ip_max_requests: document.getElementById("rc-ip-max"),
+      rate_by_ip_blocked_duration: document.getElementById("rc-ip-blocked"),
+      enable_token_limiting: document.getElementById("rc-token-limiting"),
+      default_token_ttl: document.getElementById("rc-token-ttl"),
+      fail_open: document.getElementById("rc-fail-open"),
+      trust_proxy: document.getElementById("rc-trust-proxy")
+    }
   };
 }
 

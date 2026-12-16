@@ -24,12 +24,12 @@ func TestAlgorithmDifferentialBehavior(t *testing.T) {
 				require.Equal(t, http.StatusOK, rr.Code)
 				assert.Equal(t, "1", rr.Header().Get("X-RateLimit-Remaining"))
 
-				time.Sleep(1100 * time.Millisecond)
+				env.advance(1100 * time.Millisecond)
 				rr = env.get(t, "192.0.2.71", token)
 				require.Equal(t, http.StatusOK, rr.Code)
 				assert.Equal(t, "0", rr.Header().Get("X-RateLimit-Remaining"))
 
-				time.Sleep(1100 * time.Millisecond)
+				env.advance(1100 * time.Millisecond)
 				rr = env.get(t, "192.0.2.71", token)
 				require.Equal(t, http.StatusOK, rr.Code)
 				assert.Equal(t, "0", rr.Header().Get("X-RateLimit-Remaining"))
@@ -70,7 +70,7 @@ func TestAlgorithmMigrationOnSharedRedisWithoutFlush(t *testing.T) {
 
 		fixedOpts := defaultEnvOptions(config.StorageTypeRedis, config.AlgorithmFixedWindow)
 		fixedOpts.ipMaxRequests = 2
-		fixedEnv := buildEnv(t, loadConfigWithOptions(t, redisURL, fixedOpts), mr, mr.FastForward)
+		fixedEnv := buildEnv(t, loadConfigWithOptions(t, redisURL, fixedOpts), mr)
 
 		require.Equal(t, http.StatusOK, fixedEnv.get(t, "198.51.100.50", "").Code)
 		require.True(t, mr.Exists("ip:198.51.100.50:count"))
@@ -78,7 +78,7 @@ func TestAlgorithmMigrationOnSharedRedisWithoutFlush(t *testing.T) {
 		// Switch deployment to sliding_window against the exact same Redis without flushing.
 		slidingOpts := defaultEnvOptions(config.StorageTypeRedis, config.AlgorithmSlidingWindow)
 		slidingOpts.ipMaxRequests = 2
-		slidingEnv := buildEnv(t, loadConfigWithOptions(t, redisURL, slidingOpts), mr, mr.FastForward)
+		slidingEnv := buildEnv(t, loadConfigWithOptions(t, redisURL, slidingOpts), mr)
 
 		exhaust(t, slidingEnv, "198.51.100.50", "", 2)
 		assertRateLimited(t, slidingEnv.get(t, "198.51.100.50", ""))
@@ -90,14 +90,14 @@ func TestAlgorithmMigrationOnSharedRedisWithoutFlush(t *testing.T) {
 
 		slidingOpts := defaultEnvOptions(config.StorageTypeRedis, config.AlgorithmSlidingWindow)
 		slidingOpts.ipMaxRequests = 2
-		slidingEnv := buildEnv(t, loadConfigWithOptions(t, redisURL, slidingOpts), mr, mr.FastForward)
+		slidingEnv := buildEnv(t, loadConfigWithOptions(t, redisURL, slidingOpts), mr)
 
 		require.Equal(t, http.StatusOK, slidingEnv.get(t, "198.51.100.51", "").Code)
 		require.True(t, mr.Exists("ip:198.51.100.51:log"))
 
 		fixedOpts := defaultEnvOptions(config.StorageTypeRedis, config.AlgorithmFixedWindow)
 		fixedOpts.ipMaxRequests = 2
-		fixedEnv := buildEnv(t, loadConfigWithOptions(t, redisURL, fixedOpts), mr, mr.FastForward)
+		fixedEnv := buildEnv(t, loadConfigWithOptions(t, redisURL, fixedOpts), mr)
 
 		exhaust(t, fixedEnv, "198.51.100.51", "", 2)
 		assertRateLimited(t, fixedEnv.get(t, "198.51.100.51", ""))
@@ -110,7 +110,7 @@ func TestAlgorithmMigrationOnSharedRedisWithoutFlush(t *testing.T) {
 		fixedOpts := defaultEnvOptions(config.StorageTypeRedis, config.AlgorithmFixedWindow)
 		fixedOpts.ipMaxRequests = 1
 		fixedOpts.ipBlockedDuration = 5
-		fixedEnv := buildEnv(t, loadConfigWithOptions(t, redisURL, fixedOpts), mr, mr.FastForward)
+		fixedEnv := buildEnv(t, loadConfigWithOptions(t, redisURL, fixedOpts), mr)
 
 		require.Equal(t, http.StatusOK, fixedEnv.get(t, "198.51.100.52", "").Code)
 		assertRateLimited(t, fixedEnv.get(t, "198.51.100.52", ""))
@@ -118,11 +118,11 @@ func TestAlgorithmMigrationOnSharedRedisWithoutFlush(t *testing.T) {
 		slidingOpts := defaultEnvOptions(config.StorageTypeRedis, config.AlgorithmSlidingWindow)
 		slidingOpts.ipMaxRequests = 1
 		slidingOpts.ipBlockedDuration = 5
-		slidingEnv := buildEnv(t, loadConfigWithOptions(t, redisURL, slidingOpts), mr, mr.FastForward)
+		slidingEnv := buildEnv(t, loadConfigWithOptions(t, redisURL, slidingOpts), mr)
 
 		assertRateLimited(t, slidingEnv.get(t, "198.51.100.52", ""))
 
-		mr.FastForward(expiryMargin(5))
+		slidingEnv.advance(expiryMargin(5))
 		assert.Equal(t, http.StatusOK, slidingEnv.get(t, "198.51.100.52", "").Code)
 	})
 }
@@ -150,7 +150,7 @@ func TestAlgorithmEnvNormalization(t *testing.T) {
 	cfg := loadConfigWithOptions(t, "redis://"+mr.Addr()+"/0", opts)
 	require.Equal(t, config.AlgorithmSlidingWindow, cfg.RateLimitAlgorithm)
 
-	env := buildEnv(t, cfg, mr, mr.FastForward)
+	env := buildEnv(t, cfg, mr)
 	require.Equal(t, http.StatusOK, env.get(t, "192.0.2.85", "").Code)
 	assert.True(t, mr.Exists("ip:192.0.2.85:log"))
 	assert.False(t, mr.Exists("ip:192.0.2.85:count"))

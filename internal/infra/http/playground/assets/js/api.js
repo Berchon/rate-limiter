@@ -1,3 +1,5 @@
+import { sanitizeTokenInput } from "./logic.js";
+
 async function parseJSONSafely(res) {
   try {
     const text = await res.text();
@@ -6,6 +8,16 @@ async function parseJSONSafely(res) {
   } catch {
     return null;
   }
+}
+
+async function sendJSON(url, method, payload) {
+  const res = await fetch(url, {
+    method,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload)
+  });
+  const data = await parseJSONSafely(res);
+  return { ok: res.ok, status: res.status, data };
 }
 
 export async function fetchHealth() {
@@ -24,21 +36,23 @@ export async function fetchRuntimeConfig() {
   return parseJSONSafely(res);
 }
 
-export async function createAPIKey(payload) {
-  const res = await fetch("/api-key", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload)
-  });
-  const data = await parseJSONSafely(res);
-  return { ok: res.ok, status: res.status, data };
+export function updateRuntimeConfig(payload) {
+  return sendJSON("/playground/config", "PUT", payload);
 }
 
-export async function fetchProtected(token) {
+export function createAPIKey(payload) {
+  return sendJSON("/api-key", "POST", payload);
+}
+
+export async function fetchProtected(token, clientIP = "") {
   const headers = {};
-  const cleaned = token ? String(token).replace(/[\r\n]+/g, "").trim() : "";
+  const cleaned = sanitizeTokenInput(token);
   if (cleaned) {
     headers["API_KEY"] = cleaned;
+  }
+  const cleanedIP = sanitizeTokenInput(clientIP);
+  if (cleanedIP) {
+    headers["X-Forwarded-For"] = cleanedIP;
   }
 
   const startedAt = performance.now();

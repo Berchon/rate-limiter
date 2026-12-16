@@ -14,8 +14,48 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+var allConfigEnvKeys = []string{
+	"APP_ENV",
+	"APP_VERSION",
+	"PORT",
+	"STORAGE_TYPE",
+	"RATE_LIMIT_ALGORITHM",
+	"REDIS_URL",
+	"RATE_BY_IP_TIME_WINDOW",
+	"RATE_BY_IP_MAX_REQUESTS",
+	"RATE_BY_IP_BLOCKED_DURATION",
+	"ENABLE_TOKEN_LIMITING",
+	"DEFAULT_TOKEN_TTL",
+	"FAIL_OPEN",
+	"TRUST_PROXY",
+	"HTTP_READ_HEADER_TIMEOUT",
+	"HTTP_READ_TIMEOUT",
+	"HTTP_WRITE_TIMEOUT",
+	"HTTP_IDLE_TIMEOUT",
+}
+
+// unsetEnvForTest clears each environment variable for the duration of the test and restores
+// its original presence/value in t.Cleanup so host shell variables cannot leak into config tests.
+func unsetEnvForTest(t *testing.T, keys ...string) {
+	t.Helper()
+
+	for _, key := range keys {
+		orig, had := os.LookupEnv(key)
+		require.NoError(t, os.Unsetenv(key))
+		t.Cleanup(func() {
+			if had {
+				_ = os.Setenv(key, orig)
+				return
+			}
+			_ = os.Unsetenv(key)
+		})
+	}
+}
+
 func TestLoadConfig_DefaultsAndOverrides(t *testing.T) {
 	t.Run("loads defaults when environment variables are not set", func(t *testing.T) {
+		unsetEnvForTest(t, allConfigEnvKeys...)
+
 		var buf bytes.Buffer
 		logger := slog.New(slog.NewTextHandler(&buf, nil))
 
@@ -23,6 +63,8 @@ func TestLoadConfig_DefaultsAndOverrides(t *testing.T) {
 		require.NoError(t, err)
 		require.NotNil(t, cfg)
 
+		assert.Equal(t, "local", cfg.AppEnv)
+		assert.Equal(t, "dev", cfg.AppVersion)
 		assert.Equal(t, "8080", cfg.Port)
 		assert.Equal(t, config.StorageTypeRedis, cfg.StorageType)
 		assert.Equal(t, config.AlgorithmFixedWindow, cfg.RateLimitAlgorithm)
@@ -33,6 +75,7 @@ func TestLoadConfig_DefaultsAndOverrides(t *testing.T) {
 		assert.True(t, cfg.EnableTokenLimiting)
 		assert.Equal(t, 40, cfg.DefaultTokenTTL)
 		assert.False(t, cfg.FailOpen)
+		assert.True(t, cfg.TrustProxy)
 		assert.Equal(t, 5*time.Second, cfg.HTTPReadHeaderTimeout)
 		assert.Equal(t, 10*time.Second, cfg.HTTPReadTimeout)
 		assert.Equal(t, 15*time.Second, cfg.HTTPWriteTimeout)
@@ -40,9 +83,12 @@ func TestLoadConfig_DefaultsAndOverrides(t *testing.T) {
 		assert.Contains(t, buf.String(), "configuration loaded")
 		assert.Contains(t, buf.String(), "rate_limit_algorithm=fixed_window")
 		assert.Contains(t, buf.String(), "fail_open=false")
+		assert.Contains(t, buf.String(), "trust_proxy=true")
 	})
 
 	t.Run("overrides defaults from environment variables and masks redis credentials in logs", func(t *testing.T) {
+		t.Setenv("APP_ENV", "  STAGING ")
+		t.Setenv("APP_VERSION", " v1.1.0 ")
 		t.Setenv("PORT", "9090")
 		t.Setenv("STORAGE_TYPE", "  MEMORY ")
 		t.Setenv("RATE_LIMIT_ALGORITHM", "  SLIDING_WINDOW ")
@@ -54,6 +100,7 @@ func TestLoadConfig_DefaultsAndOverrides(t *testing.T) {
 		t.Setenv("ENABLE_TOKEN_LIMITING", "false")
 		t.Setenv("DEFAULT_TOKEN_TTL", "300")
 		t.Setenv("FAIL_OPEN", "true")
+		t.Setenv("TRUST_PROXY", "false")
 		t.Setenv("HTTP_READ_HEADER_TIMEOUT", "3s")
 		t.Setenv("HTTP_READ_TIMEOUT", "8s")
 		t.Setenv("HTTP_WRITE_TIMEOUT", "12s")
@@ -65,6 +112,8 @@ func TestLoadConfig_DefaultsAndOverrides(t *testing.T) {
 		cfg, err := config.LoadConfigWithLogger(logger)
 		require.NoError(t, err)
 
+		assert.Equal(t, "staging", cfg.AppEnv)
+		assert.Equal(t, "v1.1.0", cfg.AppVersion)
 		assert.Equal(t, "9090", cfg.Port)
 		assert.Equal(t, config.StorageTypeMemory, cfg.StorageType)
 		assert.Equal(t, config.AlgorithmSlidingWindow, cfg.RateLimitAlgorithm)
@@ -73,6 +122,7 @@ func TestLoadConfig_DefaultsAndOverrides(t *testing.T) {
 		assert.Equal(t, 120, cfg.RateByIPBlockedDuration)
 		assert.False(t, cfg.EnableTokenLimiting)
 		assert.Equal(t, 300, cfg.DefaultTokenTTL)
+		assert.False(t, cfg.TrustProxy)
 		assert.True(t, cfg.FailOpen)
 		assert.Equal(t, 3*time.Second, cfg.HTTPReadHeaderTimeout)
 		assert.Equal(t, 8*time.Second, cfg.HTTPReadTimeout)
@@ -101,6 +151,8 @@ func TestLoadConfig_DefaultsAndOverrides(t *testing.T) {
 	})
 
 	t.Run("loads from .env file and gives precedence to OS environment variables", func(t *testing.T) {
+		unsetEnvForTest(t, allConfigEnvKeys...)
+
 		tmpDir := t.TempDir()
 		t.Chdir(tmpDir)
 
@@ -111,10 +163,6 @@ func TestLoadConfig_DefaultsAndOverrides(t *testing.T) {
 		t.Setenv("PORT", "10000")
 		t.Setenv("RATE_LIMIT_ALGORITHM", "sliding_window")
 		t.Setenv("FAIL_OPEN", "true")
-		t.Cleanup(func() {
-			_ = os.Unsetenv("STORAGE_TYPE")
-			_ = os.Unsetenv("RATE_BY_IP_MAX_REQUESTS")
-		})
 
 		var buf bytes.Buffer
 		logger := slog.New(slog.NewTextHandler(&buf, nil))
@@ -169,12 +217,16 @@ func TestLoadConfig_DefaultsAndOverrides(t *testing.T) {
 
 	t.Run("LoadConfigWithLogger preserves defaults on empty env vars and rejects whitespace-only overrides", func(t *testing.T) {
 		t.Run("empty env vars fall back to defaults", func(t *testing.T) {
+			unsetEnvForTest(t, allConfigEnvKeys...)
+
 			t.Setenv("PORT", "")
 			t.Setenv("REDIS_URL", "")
 			t.Setenv("RATE_BY_IP_MAX_REQUESTS", "")
 
 			cfg, err := config.LoadConfigWithLogger(slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil)))
 			require.NoError(t, err)
+			assert.Equal(t, "local", cfg.AppEnv)
+			assert.Equal(t, "dev", cfg.AppVersion)
 			assert.Equal(t, "8080", cfg.Port)
 			assert.Equal(t, "redis://localhost:6379/0", cfg.RedisURL)
 			assert.Equal(t, 2, cfg.RateByIPMaxRequests)

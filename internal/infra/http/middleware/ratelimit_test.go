@@ -10,6 +10,7 @@ import (
 	stdhttp "net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
@@ -369,23 +370,26 @@ func TestExtractClientIP(t *testing.T) {
 		remoteAddr string
 		xffHeaders []string
 		xRealIP    string
+		trustProxy bool
 		want       string
 	}{
-		{name: "single IPv4 in X-Forwarded-For", remoteAddr: "10.0.0.1:8080", xffHeaders: []string{"5.6.7.8"}, want: "5.6.7.8"},
-		{name: "first valid IPv4 in comma-separated XFF", remoteAddr: "10.0.0.1:8080", xffHeaders: []string{"  5.6.7.8  , 9.10.11.12"}, want: "5.6.7.8"},
-		{name: "canonicalizes non-canonical IPv6 in XFF", remoteAddr: "10.0.0.1:8080", xffHeaders: []string{"2001:0DB8::0001, 10.0.0.2"}, want: "2001:db8::1"},
-		{name: "multiple X-Forwarded-For headers use first header", remoteAddr: "10.0.0.1:8080", xffHeaders: []string{"198.51.100.1", "203.0.113.2"}, want: "198.51.100.1"},
-		{name: "invalid first hop in XFF falls back to RemoteAddr", remoteAddr: "10.0.0.1:8080", xffHeaders: []string{"not-an-ip, 9.10.11.12"}, want: "10.0.0.1"},
-		{name: "IP with port in XFF falls back to RemoteAddr", remoteAddr: "10.0.0.1:8080", xffHeaders: []string{"5.6.7.8:1234"}, want: "10.0.0.1"},
-		{name: "leading comma in XFF falls back to RemoteAddr", remoteAddr: "10.0.0.1:8080", xffHeaders: []string{", 5.6.7.8"}, want: "10.0.0.1"},
-		{name: "whitespace-only XFF falls back to RemoteAddr", remoteAddr: "10.0.0.1:8080", xffHeaders: []string{"   "}, want: "10.0.0.1"},
-		{name: "ignores X-Real-IP and uses RemoteAddr", remoteAddr: "10.0.0.1:8080", xRealIP: "198.51.100.9", want: "10.0.0.1"},
-		{name: "extracts IPv6 loopback from RemoteAddr with port", remoteAddr: "[::1]:54321", want: "::1"},
-		{name: "canonicalizes non-canonical IPv6 in RemoteAddr with port", remoteAddr: "[2001:0DB8::1]:54321", want: "2001:db8::1"},
-		{name: "bare IPv4 RemoteAddr without port", remoteAddr: "192.0.2.1", want: "192.0.2.1"},
-		{name: "bare non-canonical IPv6 RemoteAddr without port", remoteAddr: "2001:0DB8::1", want: "2001:db8::1"},
-		{name: "malformed RemoteAddr returned as-is", remoteAddr: "malformed", want: "malformed"},
-		{name: "empty RemoteAddr returns empty string", remoteAddr: "", want: ""},
+		{name: "single IPv4 in X-Forwarded-For", remoteAddr: "10.0.0.1:8080", xffHeaders: []string{"5.6.7.8"}, trustProxy: true, want: "5.6.7.8"},
+		{name: "first valid IPv4 in comma-separated XFF", remoteAddr: "10.0.0.1:8080", xffHeaders: []string{"  5.6.7.8  , 9.10.11.12"}, trustProxy: true, want: "5.6.7.8"},
+		{name: "canonicalizes non-canonical IPv6 in XFF", remoteAddr: "10.0.0.1:8080", xffHeaders: []string{"2001:0DB8::0001, 10.0.0.2"}, trustProxy: true, want: "2001:db8::1"},
+		{name: "multiple X-Forwarded-For headers use first header", remoteAddr: "10.0.0.1:8080", xffHeaders: []string{"198.51.100.1", "203.0.113.2"}, trustProxy: true, want: "198.51.100.1"},
+		{name: "ignores spoofed X-Forwarded-For when trustProxy is false", remoteAddr: "10.0.0.1:8080", xffHeaders: []string{"5.6.7.8"}, trustProxy: false, want: "10.0.0.1"},
+		{name: "ignores multi-hop XFF when trustProxy is false and canonicalizes IPv6 RemoteAddr", remoteAddr: "[2001:0DB8::1]:8080", xffHeaders: []string{"5.6.7.8, 9.10.11.12"}, trustProxy: false, want: "2001:db8::1"},
+		{name: "invalid first hop in XFF falls back to RemoteAddr", remoteAddr: "10.0.0.1:8080", xffHeaders: []string{"not-an-ip, 9.10.11.12"}, trustProxy: true, want: "10.0.0.1"},
+		{name: "IP with port in XFF falls back to RemoteAddr", remoteAddr: "10.0.0.1:8080", xffHeaders: []string{"5.6.7.8:1234"}, trustProxy: true, want: "10.0.0.1"},
+		{name: "leading comma in XFF falls back to RemoteAddr", remoteAddr: "10.0.0.1:8080", xffHeaders: []string{", 5.6.7.8"}, trustProxy: true, want: "10.0.0.1"},
+		{name: "whitespace-only XFF falls back to RemoteAddr", remoteAddr: "10.0.0.1:8080", xffHeaders: []string{"   "}, trustProxy: true, want: "10.0.0.1"},
+		{name: "ignores X-Real-IP and uses RemoteAddr", remoteAddr: "10.0.0.1:8080", xRealIP: "198.51.100.9", trustProxy: true, want: "10.0.0.1"},
+		{name: "extracts IPv6 loopback from RemoteAddr with port", remoteAddr: "[::1]:54321", trustProxy: true, want: "::1"},
+		{name: "canonicalizes non-canonical IPv6 in RemoteAddr with port", remoteAddr: "[2001:0DB8::1]:54321", trustProxy: true, want: "2001:db8::1"},
+		{name: "bare IPv4 RemoteAddr without port", remoteAddr: "192.0.2.1", trustProxy: true, want: "192.0.2.1"},
+		{name: "bare non-canonical IPv6 RemoteAddr without port", remoteAddr: "2001:0DB8::1", trustProxy: true, want: "2001:db8::1"},
+		{name: "malformed RemoteAddr returned as-is", remoteAddr: "malformed", trustProxy: true, want: "malformed"},
+		{name: "empty RemoteAddr returns empty string", remoteAddr: "", trustProxy: true, want: ""},
 	}
 
 	for _, tc := range tests {
@@ -399,9 +403,27 @@ func TestExtractClientIP(t *testing.T) {
 				req.Header.Set("X-Real-IP", tc.xRealIP)
 			}
 
-			assert.Equal(t, tc.want, extractClientIP(req))
+			assert.Equal(t, tc.want, extractClientIP(req, tc.trustProxy))
 		})
 	}
+}
+
+func TestRateLimitMiddleware_WithTrustProxyFalse_IgnoresSpoofedXFF(t *testing.T) {
+	limiter := usecaseMock.NewMockRateLimiterUseCase(t)
+	limiter.EXPECT().
+		AllowRequest(mock.Anything, "203.0.113.55", "", mock.AnythingOfType("time.Time")).
+		Return(&entity.RateLimitDecision{Allowed: true, Limit: 5, Remaining: 4, ResetSeconds: 10}, nil).
+		Once()
+
+	mw := NewRateLimitMiddleware(limiter, false, slog.New(slog.NewTextHandler(io.Discard, nil)), nil, WithTrustProxy(false))
+	req := httptest.NewRequest(stdhttp.MethodGet, "/protected", nil)
+	req.RemoteAddr = "203.0.113.55:43210"
+	req.Header.Set("X-Forwarded-For", "198.51.100.99")
+
+	rr, body, nextCalled := executeMiddlewareRequest(mw, req)
+	assert.Equal(t, stdhttp.StatusOK, rr.Code)
+	assert.Equal(t, "ok", body)
+	assert.True(t, nextCalled)
 }
 
 func TestRateLimitMiddleware_handleEvaluationFailure(t *testing.T) {
@@ -455,7 +477,7 @@ func TestRateLimitMiddleware_handleEvaluationFailure(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var logBuf bytes.Buffer
 			mw := &rateLimitMiddleware{
-				failOpen: tc.failOpen,
+				failOpen: func() bool { return tc.failOpen },
 				logger:   slog.New(slog.NewJSONHandler(&logBuf, nil)),
 			}
 
@@ -510,27 +532,38 @@ func (w *failingWriteResponseWriter) Write([]byte) (int, error) {
 }
 
 func TestWriteJSONErrorHelpers(t *testing.T) {
-	t.Run("WriteRateLimitExceeded writes 429 JSON error", func(t *testing.T) {
-		rr := httptest.NewRecorder()
-		WriteRateLimitExceeded(rr)
+	errorWriters := []struct {
+		name       string
+		write      func(stdhttp.ResponseWriter)
+		wantStatus int
+		wantError  string
+	}{
+		{
+			name:       "writeRateLimitExceeded writes 429 JSON error",
+			write:      writeRateLimitExceeded,
+			wantStatus: stdhttp.StatusTooManyRequests,
+			wantError:  expectedExceededError,
+		},
+		{
+			name:       "writeServiceUnavailable writes 503 JSON error",
+			write:      writeServiceUnavailable,
+			wantStatus: stdhttp.StatusServiceUnavailable,
+			wantError:  expectedUnavailableError,
+		},
+	}
 
-		assert.Equal(t, stdhttp.StatusTooManyRequests, rr.Code)
-		assert.Equal(t, "application/json", rr.Header().Get("Content-Type"))
-		var payload map[string]string
-		require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &payload))
-		assert.Equal(t, expectedExceededError, payload["error"])
-	})
+	for _, tc := range errorWriters {
+		t.Run(tc.name, func(t *testing.T) {
+			rr := httptest.NewRecorder()
+			tc.write(rr)
 
-	t.Run("WriteServiceUnavailable writes 503 JSON error", func(t *testing.T) {
-		rr := httptest.NewRecorder()
-		WriteServiceUnavailable(rr)
-
-		assert.Equal(t, stdhttp.StatusServiceUnavailable, rr.Code)
-		assert.Equal(t, "application/json", rr.Header().Get("Content-Type"))
-		var payload map[string]string
-		require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &payload))
-		assert.Equal(t, expectedUnavailableError, payload["error"])
-	})
+			require.Equal(t, tc.wantStatus, rr.Code)
+			assert.Equal(t, "application/json", rr.Header().Get("Content-Type"))
+			var payload map[string]string
+			require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &payload))
+			assert.Equal(t, tc.wantError, payload["error"])
+		})
+	}
 
 	t.Run("writeJSONError handles write failure without panicking", func(t *testing.T) {
 		fw := &failingWriteResponseWriter{}
@@ -539,5 +572,50 @@ func TestWriteJSONErrorHelpers(t *testing.T) {
 		})
 		assert.Equal(t, stdhttp.StatusTooManyRequests, fw.statusCode)
 		assert.Equal(t, "application/json", fw.Header().Get("Content-Type"))
+	})
+}
+
+func TestRateLimitMiddleware_WithClock(t *testing.T) {
+	fixedNow := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	discard := slog.New(slog.NewTextHandler(io.Discard, nil))
+
+	t.Run("uses injected clock timestamp when calling limiter", func(t *testing.T) {
+		limiterMock := usecaseMock.NewMockRateLimiterUseCase(t)
+		limiterMock.EXPECT().
+			AllowRequest(mock.Anything, "192.0.2.10", "", fixedNow).
+			Return(&entity.RateLimitDecision{Allowed: true, Limit: 5, Remaining: 4, ResetSeconds: 60}, nil).
+			Once()
+
+		mw := NewRateLimitMiddleware(limiterMock, false, discard, WithClock(func() time.Time { return fixedNow }))
+		req := httptest.NewRequest(stdhttp.MethodGet, "/protected", nil)
+		req.RemoteAddr = "192.0.2.10:1234"
+		rec := httptest.NewRecorder()
+
+		mw.Handle(stdhttp.HandlerFunc(func(w stdhttp.ResponseWriter, _ *stdhttp.Request) {
+			w.WriteHeader(stdhttp.StatusOK)
+		})).ServeHTTP(rec, req)
+
+		assert.Equal(t, stdhttp.StatusOK, rec.Code)
+	})
+
+	t.Run("ignores nil clock option and keeps default system clock", func(t *testing.T) {
+		limiterMock := usecaseMock.NewMockRateLimiterUseCase(t)
+		limiterMock.EXPECT().
+			AllowRequest(mock.Anything, "192.0.2.11", "", mock.MatchedBy(func(ts time.Time) bool {
+				return !ts.IsZero()
+			})).
+			Return(&entity.RateLimitDecision{Allowed: true, Limit: 5, Remaining: 4, ResetSeconds: 60}, nil).
+			Once()
+
+		mw := NewRateLimitMiddleware(limiterMock, false, discard, WithClock(nil))
+		req := httptest.NewRequest(stdhttp.MethodGet, "/protected", nil)
+		req.RemoteAddr = "192.0.2.11:1234"
+		rec := httptest.NewRecorder()
+
+		mw.Handle(stdhttp.HandlerFunc(func(w stdhttp.ResponseWriter, _ *stdhttp.Request) {
+			w.WriteHeader(stdhttp.StatusOK)
+		})).ServeHTTP(rec, req)
+
+		assert.Equal(t, stdhttp.StatusOK, rec.Code)
 	})
 }

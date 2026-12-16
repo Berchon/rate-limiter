@@ -13,6 +13,7 @@ type windowStrategy interface {
 	record(key string, now time.Time, maxRequests, timeWindowSec int) (allowed bool, remaining int, resetSec int64)
 	delete(key string)
 	hasState(key string) bool
+	pruneExpired(now time.Time)
 }
 
 func newWindowStrategy(alg service.Algorithm) (windowStrategy, error) {
@@ -24,4 +25,12 @@ func newWindowStrategy(alg service.Algorithm) (windowStrategy, error) {
 	default:
 		return nil, fmt.Errorf("unsupported rate-limit algorithm %q", alg)
 	}
+}
+
+func clampedResetSeconds(expiresAt, now time.Time, window time.Duration) int64 {
+	remaining := expiresAt.Sub(now)
+	if remaining > window {
+		remaining = window
+	}
+	return int64(durationToSeconds(remaining))
 }

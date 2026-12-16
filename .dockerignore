@@ -9,16 +9,20 @@
 .env
 .env.*
 
-# Documentation and manual testing assets
+# Documentation, tooling, and manual testing assets
 README*.md
 CHANGELOG.md
+Makefile
+.golangci.yml
+.mockery.yaml
 API/
 scripts/
 docker-compose.yml
 
 # Tests and coverage artifacts
 tests/
-*_test.go
+**/*_test.go
+**/*_test.mjs
 coverage*.out
 coverage*.html
 *.cov
@@ -28,4 +32,4 @@ bin/
 rate-limiter
 .vscode/
 .idea/
-.DS_Store
+**/.DS_Store

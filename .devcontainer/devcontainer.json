@@ -38,9 +38,6 @@
         "go.useLanguageServer": true,
         "go.toolsManagement.autoUpdate": false,
         "go.lintTool": "golangci-lint",
-        "go.lintFlags": [
-          "--fast=false"
-        ],
         "go.testFlags": [
           "-race"
         ],

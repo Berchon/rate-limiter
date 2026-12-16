@@ -20,12 +20,17 @@ services:
       dockerfile: Dockerfile
     container_name: rate-limiter-app
     restart: unless-stopped
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
     depends_on:
       redis:
         condition: service_healthy
     ports:
       - "${PORT:-8080}:${PORT:-8080}"
     environment:
+      APP_ENV: ${APP_ENV:-local}
+      APP_VERSION: ${APP_VERSION:-dev}
       PORT: ${PORT:-8080}
       STORAGE_TYPE: ${STORAGE_TYPE:-redis}
       RATE_LIMIT_ALGORITHM: ${RATE_LIMIT_ALGORITHM:-fixed_window}
@@ -36,6 +41,11 @@ services:
       ENABLE_TOKEN_LIMITING: ${ENABLE_TOKEN_LIMITING:-true}
       DEFAULT_TOKEN_TTL: ${DEFAULT_TOKEN_TTL:-40}
       FAIL_OPEN: ${FAIL_OPEN:-false}
+      TRUST_PROXY: ${TRUST_PROXY:-true}
+      HTTP_READ_HEADER_TIMEOUT: ${HTTP_READ_HEADER_TIMEOUT:-5s}
+      HTTP_READ_TIMEOUT: ${HTTP_READ_TIMEOUT:-10s}
+      HTTP_WRITE_TIMEOUT: ${HTTP_WRITE_TIMEOUT:-15s}
+      HTTP_IDLE_TIMEOUT: ${HTTP_IDLE_TIMEOUT:-60s}
 
 volumes:
   redis-data:

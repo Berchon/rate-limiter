@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/Berchon/rate-limiter/internal/infra/config"
-	"github.com/Berchon/rate-limiter/internal/infra/di"
 	"github.com/Berchon/rate-limiter/internal/infra/http/routes"
 	"github.com/go-chi/chi"
 )
@@ -51,13 +50,22 @@ type serverSettings struct {
 }
 
 // NewServer creates an HTTP server instance with explicit timeouts and registers application routes.
-func NewServer(cfg *config.Config, deps *di.Dependencies, logger *slog.Logger) Server {
+func NewServer(cfg *config.Config, handlers *routes.Handlers, logger *slog.Logger) Server {
 	if logger == nil {
 		logger = slog.Default()
 	}
 
+	var routeHandlers *routes.Handlers
+	if handlers != nil {
+		h := *handlers
+		if h.Logger == nil {
+			h.Logger = logger
+		}
+		routeHandlers = &h
+	}
+
 	settings := resolveServerSettings(cfg)
-	router := routes.RegisterRoutes(chi.NewRouter(), deps)
+	router := routes.RegisterRoutes(chi.NewRouter(), routeHandlers)
 
 	return &server{
 		router: router,

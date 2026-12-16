@@ -1,11 +1,14 @@
-import { createAPIKey, fetchHealth, fetchProtected, fetchRuntimeConfig } from "./api.js";
+import { createAPIKey, fetchHealth, fetchProtected, fetchRuntimeConfig, updateRuntimeConfig } from "./api.js";
 import { buildEmptyState, buildStreamRow, copyWithFeedback, queryElements, setClampedText } from "./dom.js";
 import {
   buildCurlCommand,
   clampBurstCount,
   classifyHttpStatus,
   computeTimerHop,
+  formatEnvVersionBadge,
   isTokenExpired,
+  parseOptionalNumber,
+  readRateLimitHeaders,
   resolveActiveBucketKey,
   resolveEffectiveBucket,
   resolvePolicyBanner,
@@ -15,7 +18,9 @@ import {
   summarizeStream
 } from "./logic.js";
 import { createPlaygroundState } from "./state.js";
+import { createRuntimeConfigController } from "./runtime-config.js";
 import { createThermometerController } from "./thermometer.js";
+import { initTooltips } from "./tooltips.js";
 
 const el = queryElements();
 const state = createPlaygroundState();
@@ -25,6 +30,10 @@ function currentToken() {
   return sanitizeTokenInput(el.inputToken.value);
 }
 
+function currentClientIP() {
+  return sanitizeTokenInput(el.inputClientIp ? el.inputClientIp.value : "");
+}
+
 function activeBucket() {
   const token = currentToken();
   return resolveActiveBucketKey({
@@ -32,15 +41,18 @@ function activeBucket() {
     token,
     tokenLimitingEnabled: state.tokenLimitingEnabled,
     knownToken: state.knownTokens.get(token),
-    nowMs: Date.now()
+    nowMs: Date.now(),
+    clientIP: currentClientIP(),
+    trustProxy: state.trustProxy !== false
   });
 }
 
 function expectedLimitForActiveBucket() {
-  const token = currentToken();
-  const known = state.knownTokens.get(token);
-  if (el.toggleApiKey.checked && token !== "" && state.tokenLimitingEnabled && known && !isTokenExpired(known, Date.now())) {
-    return known.maxRequests;
+  if (activeBucket().startsWith("token:")) {
+    const known = state.knownTokens.get(currentToken());
+    if (known) {
+      return known.maxRequests;
+    }
   }
   return state.ipMaxConfigured;
 }
@@ -66,24 +78,45 @@ async function checkHealth() {
   }
 }
 
+function renderRuntimeConfig(cfg) {
+  if (el.envVersionBadge) {
+    const badgeText = formatEnvVersionBadge(cfg.environment, cfg.version);
+    el.envVersionBadge.textContent = badgeText;
+    el.envVersionBadge.hidden = badgeText === "";
+  }
+
+  state.tokenLimitingEnabled = Boolean(cfg.enable_token_limiting);
+  state.trustProxy = cfg.trust_proxy !== false;
+  state.ipMaxConfigured = Number(cfg.rate_by_ip_max_requests) || 0;
+
+  el.cfgStorage.textContent = cfg.storage_type || "—";
+  el.cfgAlgorithm.textContent = cfg.rate_limit_algorithm || "—";
+  el.cfgFailPolicy.textContent = cfg.fail_open ? "fail-open (allow)" : "fail-closed (503)";
+  el.cfgFailPolicy.style.color = cfg.fail_open ? "var(--warn)" : "var(--ok)";
+  if (el.cfgTrustProxy) {
+    el.cfgTrustProxy.textContent = state.trustProxy ? "trust X-Forwarded-For" : "RemoteAddr only";
+    el.cfgTrustProxy.style.color = state.trustProxy ? "var(--text-primary)" : "var(--ok)";
+  }
+  el.cfgIpLimit.textContent = `${cfg.rate_by_ip_max_requests} req / ${cfg.rate_by_ip_time_window}s · block ${cfg.rate_by_ip_blocked_duration}s`;
+  el.cfgTokenLimiting.textContent = cfg.enable_token_limiting
+    ? `enabled (TTL ${cfg.default_token_ttl}s)`
+    : "disabled (IP only)";
+
+  syncPolicyAndCurl();
+}
+
+const runtimeConfig = createRuntimeConfigController(el, {
+  saveConfig: updateRuntimeConfig,
+  onApplied: renderRuntimeConfig
+});
+
 async function loadRuntimeConfig() {
   try {
     const cfg = await fetchRuntimeConfig();
     if (!cfg) return;
 
-    state.tokenLimitingEnabled = Boolean(cfg.enable_token_limiting);
-    state.ipMaxConfigured = Number(cfg.rate_by_ip_max_requests) || 0;
-
-    el.cfgStorage.textContent = cfg.storage_type || "—";
-    el.cfgAlgorithm.textContent = cfg.rate_limit_algorithm || "—";
-    el.cfgFailPolicy.textContent = cfg.fail_open ? "fail-open (allow)" : "fail-closed (503)";
-    el.cfgFailPolicy.style.color = cfg.fail_open ? "var(--warn)" : "var(--ok)";
-    el.cfgIpLimit.textContent = `${cfg.rate_by_ip_max_requests} req / ${cfg.rate_by_ip_time_window}s · block ${cfg.rate_by_ip_blocked_duration}s`;
-    el.cfgTokenLimiting.textContent = cfg.enable_token_limiting
-      ? `enabled (TTL ${cfg.default_token_ttl}s)`
-      : "disabled (IP only)";
-
-    syncPolicyAndCurl();
+    renderRuntimeConfig(cfg);
+    runtimeConfig.load(cfg);
   } catch {
     // Keep default placeholders when config fetch fails.
   }
@@ -106,11 +139,15 @@ function syncTokenMeta() {
 
 function syncPolicyAndCurl() {
   const token = currentToken();
+  const clientIP = currentClientIP();
   const toggleOn = el.toggleApiKey.checked;
   const known = state.knownTokens.get(token);
   const isKnownExpired = isTokenExpired(known, Date.now());
 
   el.btnCopyToken.disabled = token === "";
+  if (el.btnClearIp) {
+    el.btnClearIp.disabled = clientIP === "";
+  }
 
   const banner = resolvePolicyBanner({
     toggleOn,
@@ -125,7 +162,8 @@ function syncPolicyAndCurl() {
   state.currentCurlCommand = buildCurlCommand({
     origin: window.location.origin,
     toggleOn,
-    token
+    token,
+    clientIP
   });
   setClampedText(el.curlPreview, state.currentCurlCommand);
 
@@ -217,12 +255,10 @@ async function handleToggleApiKeyChange() {
 }
 
 function recordStreamEntry(entry) {
-  const mode = entry.mode ?? (el.toggleApiKey.checked && currentToken() !== "" ? "TOKEN" : "IP");
   const time = new Date().toLocaleTimeString([], { hour12: false });
 
   state.entries.unshift({
     ...entry,
-    mode,
     time,
     bucket: classifyHttpStatus(entry.status)
   });
@@ -265,7 +301,7 @@ function markServerTokenExpired(known) {
   syncPolicyAndCurl();
 }
 
-function recordProtectedSuccess(toggleOn, token, bucket, status, latencyMs, headers, bodyText) {
+function recordProtectedSuccess(toggleOn, token, bucket, status, latencyMs, headers, rlHeaders, bodyText) {
   thermometer.recordSnapshot(bucket, status, latencyMs, headers);
   recordStreamEntry({
     mode: resolveStreamMode({
@@ -275,20 +311,17 @@ function recordProtectedSuccess(toggleOn, token, bucket, status, latencyMs, head
     }),
     status,
     latencyMs,
-    limit: headers.get("X-RateLimit-Limit"),
-    remaining: headers.get("X-RateLimit-Remaining"),
-    reset: headers.get("X-RateLimit-Reset"),
-    retryAfter: headers.get("Retry-After"),
+    ...rlHeaders,
     bodyText
   });
 }
 
-function recordProtectedError(toggleOn, token, err) {
+function recordProtectedError(toggleOn, token, bucketKey, err) {
   recordStreamEntry({
     mode: resolveStreamMode({
       toggleOn,
       token,
-      bucket: toggleOn && token !== "" ? `token:${token}` : "ip"
+      bucket: bucketKey
     }),
     status: 0,
     latencyMs: 0,
@@ -303,28 +336,38 @@ function recordProtectedError(toggleOn, token, err) {
 async function sendProtectedRequest() {
   const toggleOn = el.toggleApiKey.checked;
   const token = currentToken();
+  const clientIP = currentClientIP();
   const bucketKey = activeBucket();
   const attachedToken = toggleOn && token !== "" ? token : "";
 
   try {
-    const { status, latencyMs, headers, bodyText } = await fetchProtected(attachedToken);
+    const { status, latencyMs, headers, bodyText } = await fetchProtected(attachedToken, clientIP);
     const known = state.knownTokens.get(token);
-    const rawLimit = headers.get("X-RateLimit-Limit");
-    const limitHeader = rawLimit !== null && rawLimit.trim() !== "" ? Number(rawLimit) : NaN;
+    const rlHeaders = readRateLimitHeaders(headers);
+    const fallbackBucket = resolveActiveBucketKey({
+      toggleOn: false,
+      token: "",
+      tokenLimitingEnabled: false,
+      knownToken: null,
+      nowMs: 0,
+      clientIP,
+      trustProxy: state.trustProxy !== false
+    });
     const resolved = resolveEffectiveBucket({
       bucketKey,
       knownToken: known,
       ipMaxConfigured: state.ipMaxConfigured,
-      limitHeader
+      limitHeader: parseOptionalNumber(rlHeaders.limit),
+      fallbackBucket
     });
 
     if (resolved.expiredOnServer && known) {
       markServerTokenExpired(known);
     }
 
-    recordProtectedSuccess(toggleOn, token, resolved.bucket, status, latencyMs, headers, bodyText);
+    recordProtectedSuccess(toggleOn, token, resolved.bucket, status, latencyMs, headers, rlHeaders, bodyText);
   } catch (err) {
-    recordProtectedError(toggleOn, token, err);
+    recordProtectedError(toggleOn, token, bucketKey, err);
   }
 }
 
@@ -409,6 +452,26 @@ function bindEvents() {
     tab.addEventListener("click", () => setActiveFilter(tab));
   });
 
+  el.editableChips.forEach((chip) => {
+    chip.addEventListener("click", (event) => {
+      if (event.target.closest(".help-tip")) return;
+      runtimeConfig.openStep(Number(chip.dataset.rcStep));
+      if (el.rcCard && typeof el.rcCard.scrollIntoView === "function") {
+        el.rcCard.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      }
+    });
+  });
+
+  if (el.inputClientIp) {
+    el.inputClientIp.addEventListener("input", syncPolicyAndCurl);
+  }
+  if (el.btnClearIp) {
+    el.btnClearIp.addEventListener("click", () => {
+      el.inputClientIp.value = "";
+      syncPolicyAndCurl();
+    });
+  }
+
   el.btnCopyToken.addEventListener("click", () => copyWithFeedback(el.btnCopyToken, currentToken()));
   el.btnCopyCurl.addEventListener("click", () => copyWithFeedback(el.btnCopyCurl, state.currentCurlCommand));
   el.btnSingle.addEventListener("click", sendProtectedRequest);
@@ -418,6 +481,7 @@ function bindEvents() {
 }
 
 bindEvents();
+initTooltips(document, window);
 syncTokenMeta();
 syncPolicyAndCurl();
 checkHealth();

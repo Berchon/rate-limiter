@@ -2,13 +2,18 @@ package storage
 
 import "time"
 
+type slidingLogEntry struct {
+	timestamps []time.Time
+	expiresAt  time.Time
+}
+
 type slidingWindowStrategy struct {
-	logs map[string][]time.Time
+	logs map[string]slidingLogEntry
 }
 
 func newSlidingWindowStrategy() *slidingWindowStrategy {
 	return &slidingWindowStrategy{
-		logs: make(map[string][]time.Time),
+		logs: make(map[string]slidingLogEntry),
 	}
 }
 
@@ -19,15 +24,21 @@ func (s *slidingWindowStrategy) record(key string, now time.Time, maxRequests, t
 	}
 
 	windowStart := now.Add(-window)
-	entries := pruneExpiredTimestamps(s.logs[key], windowStart)
+	entries := pruneExpiredTimestamps(s.logs[key].timestamps, windowStart)
 	if len(entries) >= maxRequests {
-		s.logs[key] = entries
+		s.logs[key] = slidingLogEntry{
+			timestamps: entries,
+			expiresAt:  entries[len(entries)-1].Add(window),
+		}
 		resetSec := slidingResetSeconds(entries[0], now, window)
 		return false, 0, resetSec
 	}
 
 	entries = insertSortedTimestamp(entries, now)
-	s.logs[key] = entries
+	s.logs[key] = slidingLogEntry{
+		timestamps: entries,
+		expiresAt:  entries[len(entries)-1].Add(window),
+	}
 
 	resetSec := slidingResetSeconds(entries[0], now, window)
 	return true, maxRequests - len(entries), resetSec
@@ -57,6 +68,14 @@ func (s *slidingWindowStrategy) hasState(key string) bool {
 	return ok
 }
 
+func (s *slidingWindowStrategy) pruneExpired(now time.Time) {
+	for key, entry := range s.logs {
+		if !now.Before(entry.expiresAt) {
+			delete(s.logs, key)
+		}
+	}
+}
+
 func pruneExpiredTimestamps(entries []time.Time, windowStart time.Time) []time.Time {
 	idx := 0
 	for idx < len(entries) && !entries[idx].After(windowStart) {
@@ -71,9 +90,5 @@ func pruneExpiredTimestamps(entries []time.Time, windowStart time.Time) []time.T
 }
 
 func slidingResetSeconds(oldest, now time.Time, window time.Duration) int64 {
-	remaining := oldest.Add(window).Sub(now)
-	if remaining > window {
-		remaining = window
-	}
-	return int64(durationToSeconds(remaining))
+	return clampedResetSeconds(oldest.Add(window), now, window)
 }

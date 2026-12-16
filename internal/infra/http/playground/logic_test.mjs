@@ -9,7 +9,10 @@ import {
   computeQuotaUsage,
   computeTimerHop,
   escapePosixSingleQuoted,
+  formatEnvVersionBadge,
   isTokenExpired,
+  parseOptionalNumber,
+  readRateLimitHeaders,
   resolveActiveBucketKey,
   resolveEffectiveBucket,
   resolvePolicyBanner,
@@ -40,7 +43,39 @@ test("buildCurlCommand uses dynamic origin or relative path without localhost ha
     "curl -i -H 'API_KEY: abc'\\''$(rm -rf /)' https://api.example.com/protected"
   );
 
+  assert.equal(
+    buildCurlCommand({ origin: "https://api.example.com", toggleOn: false, token: "", clientIP: "203.0.113.10" }),
+    "curl -i -H 'X-Forwarded-For: 203.0.113.10' https://api.example.com/protected"
+  );
+
+  assert.equal(
+    buildCurlCommand({ origin: "https://api.example.com", toggleOn: true, token: "tok-1", clientIP: "203.0.113.10" }),
+    "curl -i -H 'X-Forwarded-For: 203.0.113.10' -H 'API_KEY: tok-1' https://api.example.com/protected"
+  );
+
   assert.equal(escapePosixSingleQuoted("a'b'c"), "a'\\''b'\\''c");
+  assert.equal(
+    resolveActiveBucketKey({ toggleOn: false, token: "", tokenLimitingEnabled: true, knownToken: null, nowMs: 1000, clientIP: "203.0.113.10", trustProxy: true }),
+    "ip:203.0.113.10"
+  );
+  assert.equal(
+    resolveActiveBucketKey({ toggleOn: false, token: "", tokenLimitingEnabled: true, knownToken: null, nowMs: 1000, clientIP: "203.0.113.10", trustProxy: false }),
+    "ip"
+  );
+  assert.equal(
+    resolveStreamMode({ toggleOn: true, token: "expired-tok", bucket: "ip:203.0.113.10" }),
+    "IP (fallback)"
+  );
+  assert.deepEqual(
+    resolveEffectiveBucket({
+      bucketKey: "token:expired-tok",
+      knownToken: { maxRequests: 10 },
+      ipMaxConfigured: 2,
+      limitHeader: 2,
+      fallbackBucket: "ip:203.0.113.10"
+    }),
+    { bucket: "ip:203.0.113.10", expiredOnServer: true }
+  );
 });
 
 test("resolvePolicyBanner covers IP, token override, empty token, disabled flag, and expired token", () => {
@@ -192,7 +227,11 @@ test("classifyHttpStatus and summarizeStream count and filter entries accurately
   assert.equal(only429.visible[0].status, 429);
 });
 
-test("sanitizeTokenInput, isTokenExpired, and clampBurstCount handle edge cases", () => {
+test("sanitizeTokenInput, isTokenExpired, clampBurstCount, and formatEnvVersionBadge handle edge cases", () => {
+  assert.equal(formatEnvVersionBadge("staging", "v1.1.0"), "staging · v1.1.0");
+  assert.equal(formatEnvVersionBadge("local", ""), "local");
+  assert.equal(formatEnvVersionBadge("", "dev"), "dev");
+  assert.equal(formatEnvVersionBadge("", "  "), "");
   assert.equal(sanitizeTokenInput("  tok-1\r\n "), "tok-1");
   assert.equal(sanitizeTokenInput(null), "");
 
@@ -221,4 +260,35 @@ test("resolveEffectiveBucket and computeQuotaUsage guard missing/whitespace head
 
   assert.equal(computeQuotaUsage("", "0").valid, false);
   assert.equal(computeQuotaUsage("5", "   ").valid, false);
+});
+
+test("parseOptionalNumber and readRateLimitHeaders handle missing, blank, and valid values", () => {
+  assert.ok(Number.isNaN(parseOptionalNumber(null)));
+  assert.ok(Number.isNaN(parseOptionalNumber(undefined)));
+  assert.ok(Number.isNaN(parseOptionalNumber("")));
+  assert.ok(Number.isNaN(parseOptionalNumber("   ")));
+  assert.ok(Number.isNaN(parseOptionalNumber("abc")));
+  assert.equal(parseOptionalNumber("0"), 0);
+  assert.equal(parseOptionalNumber("42"), 42);
+  assert.equal(parseOptionalNumber(7), 7);
+
+  const headers = new Headers({
+    "X-RateLimit-Limit": "10",
+    "X-RateLimit-Remaining": "4",
+    "X-RateLimit-Reset": "12",
+    "Retry-After": "30"
+  });
+  assert.deepEqual(readRateLimitHeaders(headers), {
+    limit: "10",
+    remaining: "4",
+    reset: "12",
+    retryAfter: "30"
+  });
+
+  assert.deepEqual(readRateLimitHeaders(new Headers()), {
+    limit: null,
+    remaining: null,
+    reset: null,
+    retryAfter: null
+  });
 });

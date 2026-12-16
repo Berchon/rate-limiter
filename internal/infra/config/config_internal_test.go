@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Berchon/rate-limiter/internal/business/entity"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -227,14 +228,24 @@ func TestConfig_validateRateLimitSettings(t *testing.T) {
 		wantErr string
 	}{
 		{name: "minimal positive boundary values", mutate: func(*Config) {}},
-		{name: "zero time window", mutate: func(c *Config) { c.RateByIPTimeWindow = 0 }, wantErr: "invalid RATE_BY_IP_TIME_WINDOW 0: must be positive"},
-		{name: "negative time window", mutate: func(c *Config) { c.RateByIPTimeWindow = -5 }, wantErr: "invalid RATE_BY_IP_TIME_WINDOW -5: must be positive"},
-		{name: "zero max requests", mutate: func(c *Config) { c.RateByIPMaxRequests = 0 }, wantErr: "invalid RATE_BY_IP_MAX_REQUESTS 0: must be positive"},
-		{name: "negative max requests", mutate: func(c *Config) { c.RateByIPMaxRequests = -1 }, wantErr: "invalid RATE_BY_IP_MAX_REQUESTS -1: must be positive"},
-		{name: "zero blocked duration", mutate: func(c *Config) { c.RateByIPBlockedDuration = 0 }, wantErr: "invalid RATE_BY_IP_BLOCKED_DURATION 0: must be positive"},
-		{name: "negative blocked duration", mutate: func(c *Config) { c.RateByIPBlockedDuration = -10 }, wantErr: "invalid RATE_BY_IP_BLOCKED_DURATION -10: must be positive"},
-		{name: "zero default token ttl", mutate: func(c *Config) { c.DefaultTokenTTL = 0 }, wantErr: "invalid DEFAULT_TOKEN_TTL 0: must be positive"},
-		{name: "negative default token ttl", mutate: func(c *Config) { c.DefaultTokenTTL = -30 }, wantErr: "invalid DEFAULT_TOKEN_TTL -30: must be positive"},
+		{name: "upper boundary values", mutate: func(c *Config) {
+			c.RateByIPTimeWindow = entity.MaxPolicySeconds
+			c.RateByIPMaxRequests = entity.MaxPolicyRequests
+			c.RateByIPBlockedDuration = entity.MaxPolicySeconds
+			c.DefaultTokenTTL = entity.MaxPolicySeconds
+		}},
+		{name: "zero time window", mutate: func(c *Config) { c.RateByIPTimeWindow = 0 }, wantErr: "invalid RATE_BY_IP_TIME_WINDOW 0: must be between 1 and 31536000"},
+		{name: "negative time window", mutate: func(c *Config) { c.RateByIPTimeWindow = -5 }, wantErr: "invalid RATE_BY_IP_TIME_WINDOW -5: must be between 1 and 31536000"},
+		{name: "time window exceeds max", mutate: func(c *Config) { c.RateByIPTimeWindow = entity.MaxPolicySeconds + 1 }, wantErr: "invalid RATE_BY_IP_TIME_WINDOW 31536001: must be between 1 and 31536000"},
+		{name: "zero max requests", mutate: func(c *Config) { c.RateByIPMaxRequests = 0 }, wantErr: "invalid RATE_BY_IP_MAX_REQUESTS 0: must be between 1 and 1000000"},
+		{name: "negative max requests", mutate: func(c *Config) { c.RateByIPMaxRequests = -1 }, wantErr: "invalid RATE_BY_IP_MAX_REQUESTS -1: must be between 1 and 1000000"},
+		{name: "max requests exceeds max", mutate: func(c *Config) { c.RateByIPMaxRequests = entity.MaxPolicyRequests + 1 }, wantErr: "invalid RATE_BY_IP_MAX_REQUESTS 1000001: must be between 1 and 1000000"},
+		{name: "zero blocked duration", mutate: func(c *Config) { c.RateByIPBlockedDuration = 0 }, wantErr: "invalid RATE_BY_IP_BLOCKED_DURATION 0: must be between 1 and 31536000"},
+		{name: "negative blocked duration", mutate: func(c *Config) { c.RateByIPBlockedDuration = -10 }, wantErr: "invalid RATE_BY_IP_BLOCKED_DURATION -10: must be between 1 and 31536000"},
+		{name: "blocked duration exceeds max", mutate: func(c *Config) { c.RateByIPBlockedDuration = entity.MaxPolicySeconds + 1 }, wantErr: "invalid RATE_BY_IP_BLOCKED_DURATION 31536001: must be between 1 and 31536000"},
+		{name: "zero default token ttl", mutate: func(c *Config) { c.DefaultTokenTTL = 0 }, wantErr: "invalid DEFAULT_TOKEN_TTL 0: must be between 1 and 31536000"},
+		{name: "negative default token ttl", mutate: func(c *Config) { c.DefaultTokenTTL = -30 }, wantErr: "invalid DEFAULT_TOKEN_TTL -30: must be between 1 and 31536000"},
+		{name: "default token ttl exceeds max", mutate: func(c *Config) { c.DefaultTokenTTL = entity.MaxPolicySeconds + 1 }, wantErr: "invalid DEFAULT_TOKEN_TTL 31536001: must be between 1 and 31536000"},
 	}
 
 	for _, tc := range tests {

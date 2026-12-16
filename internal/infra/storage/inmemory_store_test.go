@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Berchon/rate-limiter/internal/business/entity"
+	"github.com/Berchon/rate-limiter/internal/business/service"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -52,6 +53,15 @@ func TestNewInMemoryStore(t *testing.T) {
 	fallbackStore := newInMemoryStoreWithClock(nil)
 	require.NotNil(t, fallbackStore)
 	assert.False(t, fallbackStore.currentTime().IsZero())
+
+	fixedTime := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	customClockStore, err := NewInMemoryStoreWithAlgorithm(service.AlgorithmFixedWindow, WithClock(func() time.Time { return fixedTime }))
+	require.NoError(t, err)
+	assert.Equal(t, fixedTime, customClockStore.currentTime())
+
+	nilClockStore, err := NewInMemoryStoreWithAlgorithm(service.AlgorithmFixedWindow, WithClock(nil))
+	require.NoError(t, err)
+	assert.False(t, nilClockStore.currentTime().IsZero())
 }
 
 func TestInMemoryStore_TokenConfig_LifecycleAndLazyExpiration(t *testing.T) {
@@ -175,22 +185,14 @@ func TestInMemoryStore_SaveTokenConfig_ValidationErrors(t *testing.T) {
 		wantErrContains string
 	}{
 		{name: "nil config", cfg: nil, wantErrContains: "config cannot be nil"},
-		{name: "empty token", cfg: entity.NewTokenConfig("", 10, 5, 10, 60), wantErrContains: "token cannot be empty"},
-		{name: "whitespace token", cfg: entity.NewTokenConfig("   ", 10, 5, 10, 60), wantErrContains: "token cannot be empty"},
-		{name: "prefix-only token", cfg: entity.NewTokenConfig("token:  ", 10, 5, 10, 60), wantErrContains: "token cannot be empty"},
-		{name: "zero maxRequests", cfg: entity.NewTokenConfig("abc", 10, 0, 10, 60), wantErrContains: "maxRequests must be positive"},
-		{name: "negative maxRequests", cfg: entity.NewTokenConfig("abc", 10, -1, 10, 60), wantErrContains: "maxRequests must be positive"},
-		{name: "zero timeWindowSec", cfg: entity.NewTokenConfig("abc", 0, 5, 10, 60), wantErrContains: "timeWindowSec must be positive"},
-		{name: "negative timeWindowSec", cfg: entity.NewTokenConfig("abc", -5, 5, 10, 60), wantErrContains: "timeWindowSec must be positive"},
-		{name: "negative blockedDuration", cfg: entity.NewTokenConfig("abc", 10, 5, -1, 60), wantErrContains: "blockedDuration cannot be negative"},
-		{name: "zero TTL", cfg: entity.NewTokenConfig("abc", 10, 5, 10, 0), wantErrContains: "token TTL must be positive"},
-		{name: "negative TTL", cfg: entity.NewTokenConfig("abc", 10, 5, 10, -5), wantErrContains: "token TTL must be positive"},
+		{name: "invalid policy delegates to TokenConfig.Validate", cfg: entity.NewTokenConfig("abc", 10, 0, 10, 60), wantErrContains: "maxRequests must be positive"},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			err := store.SaveTokenConfig(ctx, tc.cfg)
 			require.Error(t, err)
+			assert.ErrorContains(t, err, "saving token config")
 			assert.ErrorContains(t, err, tc.wantErrContains)
 		})
 	}
@@ -209,21 +211,15 @@ func TestInMemoryStore_AddRequest_ValidationErrors(t *testing.T) {
 		blockedDuration int
 		wantErrContains string
 	}{
-		{name: "empty prefix", key: entity.LimiterKey{Prefix: "", Value: "127.0.0.1"}, maxRequests: 1, timeWindowSec: 1, blockedDuration: 1, wantErrContains: "prefix and value must be non-empty"},
-		{name: "whitespace prefix", key: entity.LimiterKey{Prefix: "   ", Value: "127.0.0.1"}, maxRequests: 1, timeWindowSec: 1, blockedDuration: 1, wantErrContains: "prefix and value must be non-empty"},
-		{name: "empty value", key: entity.LimiterKey{Prefix: "ip", Value: ""}, maxRequests: 1, timeWindowSec: 1, blockedDuration: 1, wantErrContains: "prefix and value must be non-empty"},
-		{name: "whitespace value", key: entity.LimiterKey{Prefix: "ip", Value: "  "}, maxRequests: 1, timeWindowSec: 1, blockedDuration: 1, wantErrContains: "prefix and value must be non-empty"},
-		{name: "zero maxRequests", key: validKey, maxRequests: 0, timeWindowSec: 1, blockedDuration: 1, wantErrContains: "maxRequests must be positive"},
-		{name: "negative maxRequests", key: validKey, maxRequests: -1, timeWindowSec: 1, blockedDuration: 1, wantErrContains: "maxRequests must be positive"},
-		{name: "zero timeWindowSec", key: validKey, maxRequests: 1, timeWindowSec: 0, blockedDuration: 1, wantErrContains: "timeWindowSec must be positive"},
-		{name: "negative timeWindowSec", key: validKey, maxRequests: 1, timeWindowSec: -2, blockedDuration: 1, wantErrContains: "timeWindowSec must be positive"},
-		{name: "negative blockedDuration", key: validKey, maxRequests: 1, timeWindowSec: 1, blockedDuration: -1, wantErrContains: "blockedDuration cannot be negative"},
+		{name: "invalid key delegates to LimiterKey.Validate", key: entity.LimiterKey{Prefix: "", Value: "127.0.0.1"}, maxRequests: 1, timeWindowSec: 1, blockedDuration: 1, wantErrContains: "prefix and value must be non-empty"},
+		{name: "invalid args delegate to entity.ValidateRateLimitPolicy", key: validKey, maxRequests: 0, timeWindowSec: 1, blockedDuration: 1, wantErrContains: "maxRequests must be positive"},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := store.AddRequest(ctx, tc.key, 0, tc.maxRequests, tc.timeWindowSec, tc.blockedDuration)
 			require.Error(t, err)
+			assert.ErrorContains(t, err, "adding request")
 			assert.ErrorContains(t, err, tc.wantErrContains)
 		})
 	}
@@ -269,6 +265,7 @@ func TestInMemoryStore_BlockAndIsBlocked(t *testing.T) {
 	require.ErrorContains(t, store.Block(ctx, entity.LimiterKey{}, 10), "prefix and value must be non-empty")
 	require.ErrorContains(t, store.Block(ctx, key, 0), "duration must be positive")
 	require.ErrorContains(t, store.Block(ctx, key, -5), "duration must be positive")
+	require.ErrorContains(t, store.Block(ctx, key, entity.MaxPolicySeconds+1), "duration exceeds maximum")
 	_, err = store.IsBlocked(ctx, entity.LimiterKey{Prefix: "ip", Value: ""})
 	require.ErrorContains(t, err, "prefix and value must be non-empty")
 
@@ -359,6 +356,7 @@ func TestInMemoryStore_ContextCancellation(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			assert.ErrorIs(t, store.SaveTokenConfig(tc.ctx, cfg), tc.wantErr)
+			assert.ErrorIs(t, store.SaveTokenConfig(tc.ctx, nil), tc.wantErr)
 
 			_, err := store.GetConfigByToken(tc.ctx, "tok")
 			assert.ErrorIs(t, err, tc.wantErr)
@@ -368,13 +366,19 @@ func TestInMemoryStore_ContextCancellation(t *testing.T) {
 
 			_, err = store.AddRequest(tc.ctx, key, 0, 5, 10, 30)
 			assert.ErrorIs(t, err, tc.wantErr)
+			_, err = store.AddRequest(tc.ctx, entity.LimiterKey{}, 0, 0, 0, -1)
+			assert.ErrorIs(t, err, tc.wantErr)
 
 			assert.ErrorIs(t, store.Block(tc.ctx, key, 10), tc.wantErr)
+			assert.ErrorIs(t, store.Block(tc.ctx, entity.LimiterKey{}, 0), tc.wantErr)
 
 			_, err = store.IsBlocked(tc.ctx, key)
 			assert.ErrorIs(t, err, tc.wantErr)
+			_, err = store.IsBlocked(tc.ctx, entity.LimiterKey{})
+			assert.ErrorIs(t, err, tc.wantErr)
 
 			assert.ErrorIs(t, store.ResetKey(tc.ctx, key), tc.wantErr)
+			assert.ErrorIs(t, store.ResetKey(tc.ctx, entity.LimiterKey{}), tc.wantErr)
 		})
 	}
 }
@@ -436,4 +440,78 @@ func TestInMemoryStore_ConcurrentAccess(t *testing.T) {
 	for err := range errCh {
 		require.NoError(t, err)
 	}
+}
+
+func TestInMemoryStore_AmortizedPeriodicSweep(t *testing.T) {
+	algorithms := []struct {
+		name     string
+		strategy func() windowStrategy
+	}{
+		{name: "fixed_window", strategy: func() windowStrategy { return newFixedWindowStrategy() }},
+		{name: "sliding_window", strategy: func() windowStrategy { return newSlidingWindowStrategy() }},
+	}
+
+	for _, alg := range algorithms {
+		t.Run(alg.name+" evicts expired counters, blocks, and tokens while retaining active entries", func(t *testing.T) {
+			clock := newFakeClock(time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC))
+			store := newInMemoryStore(alg.strategy(), clock.Now)
+			ctx := context.Background()
+
+			expiredKey := *entity.NewLimiterKey("ip", "198.51.100.1")
+			activeKey := *entity.NewLimiterKey("ip", "198.51.100.2")
+			expiredBlockKey := *entity.NewLimiterKey("ip", "198.51.100.3")
+			activeBlockKey := *entity.NewLimiterKey("ip", "198.51.100.4")
+			triggerKey := *entity.NewLimiterKey("ip", "198.51.100.99")
+
+			// Seed entries that will expire before the sweep (10s) and entries that remain active (300s).
+			_, err := store.AddRequest(ctx, expiredKey, 0, 5, 10, 10)
+			require.NoError(t, err)
+			_, err = store.AddRequest(ctx, activeKey, 0, 5, 300, 10)
+			require.NoError(t, err)
+			require.NoError(t, store.Block(ctx, expiredBlockKey, 10))
+			require.NoError(t, store.Block(ctx, activeBlockKey, 300))
+			require.NoError(t, store.SaveTokenConfig(ctx, entity.NewTokenConfig("expired-tok", 10, 5, 10, 10)))
+			require.NoError(t, store.SaveTokenConfig(ctx, entity.NewTokenConfig("active-tok", 10, 5, 10, 300)))
+
+			// Advance past the sweep interval and touch an unrelated key so the expired keys are never read directly.
+			clock.Advance(defaultSweepInterval + time.Second)
+			_, err = store.AddRequest(ctx, triggerKey, 0, 5, 10, 10)
+			require.NoError(t, err)
+
+			store.mu.Lock()
+			expiredHasState := store.strategy.hasState(expiredKey.String())
+			activeHasState := store.strategy.hasState(activeKey.String())
+			_, expiredBlockExists := store.blocked[expiredBlockKey.String()]
+			_, activeBlockExists := store.blocked[activeBlockKey.String()]
+			_, expiredTokenExists := store.tokenConfigs[entity.TokenKey("expired-tok").String()]
+			_, activeTokenExists := store.tokenConfigs[entity.TokenKey("active-tok").String()]
+			store.mu.Unlock()
+
+			assert.False(t, expiredHasState)
+			assert.True(t, activeHasState)
+			assert.False(t, expiredBlockExists)
+			assert.True(t, activeBlockExists)
+			assert.False(t, expiredTokenExists)
+			assert.True(t, activeTokenExists)
+		})
+	}
+
+	t.Run("disabled sweep interval skips periodic eviction", func(t *testing.T) {
+		clock := newFakeClock(time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC))
+		store := newInMemoryStore(newFixedWindowStrategy(), clock.Now, nil, WithSweepInterval(0))
+		ctx := context.Background()
+
+		k := *entity.NewLimiterKey("ip", "198.51.100.7")
+		_, err := store.AddRequest(ctx, k, 0, 5, 10, 10)
+		require.NoError(t, err)
+
+		clock.Advance(5 * time.Minute)
+		_, err = store.AddRequest(ctx, *entity.NewLimiterKey("ip", "198.51.100.8"), 0, 5, 10, 10)
+		require.NoError(t, err)
+
+		store.mu.Lock()
+		stillPresent := store.strategy.hasState(k.String())
+		store.mu.Unlock()
+		assert.True(t, stillPresent)
+	})
 }

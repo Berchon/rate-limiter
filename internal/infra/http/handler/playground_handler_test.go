@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
-	"io"
 	"io/fs"
 	"log/slog"
 	"net/http"
@@ -45,13 +44,12 @@ func (f failingFileInfo) IsDir() bool        { return false }
 func (f failingFileInfo) Sys() any           { return nil }
 
 func TestPlaygroundHandler_Handle(t *testing.T) {
-	discardLogger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	discardLogger := newDiscardLogger()
 
 	t.Run("serves all allowlisted embedded assets with no-store Cache-Control and rejects disallowed paths", func(t *testing.T) {
 		h := NewPlaygroundHandler(PlaygroundConfig{}, nil)
 
-		const expectedCacheControl = "no-store, no-cache, must-revalidate"
-		require.Len(t, allowedPlaygroundAssets, 12)
+		require.Len(t, allowedPlaygroundAssets, 15)
 
 		for routePath, assetName := range allowedPlaygroundAssets {
 			t.Run("allowlisted "+routePath, func(t *testing.T) {
@@ -61,7 +59,11 @@ func TestPlaygroundHandler_Handle(t *testing.T) {
 				h.Handle(rec, req)
 
 				require.Equal(t, http.StatusOK, rec.Code)
-				assert.Equal(t, expectedCacheControl, rec.Header().Get("Cache-Control"))
+				assert.Equal(t, noStoreCacheControl, rec.Header().Get("Cache-Control"))
+				assert.Equal(t, "nosniff", rec.Header().Get("X-Content-Type-Options"))
+				assert.Equal(t, "DENY", rec.Header().Get("X-Frame-Options"))
+				assert.Equal(t, "no-referrer", rec.Header().Get("Referrer-Policy"))
+				assert.Equal(t, playgroundCSP, rec.Header().Get("Content-Security-Policy"))
 				assert.NotEmpty(t, rec.Body.String())
 
 				switch {
@@ -108,7 +110,7 @@ func TestPlaygroundHandler_Handle(t *testing.T) {
 		cfgRec := httptest.NewRecorder()
 		h.Handle(cfgRec, cfgReq)
 		assert.Equal(t, http.StatusOK, cfgRec.Code)
-		assert.Equal(t, "no-store, no-cache, must-revalidate", cfgRec.Header().Get("Cache-Control"))
+		assert.Equal(t, noStoreCacheControl, cfgRec.Header().Get("Cache-Control"))
 	})
 
 	t.Run("returns 404 when allowlisted asset is missing from FS", func(t *testing.T) {
@@ -166,6 +168,8 @@ func TestPlaygroundHandler_Handle(t *testing.T) {
 
 	t.Run("serves runtime config as JSON with no-store Cache-Control", func(t *testing.T) {
 		cfg := PlaygroundConfig{
+			Environment:             "staging",
+			Version:                 "v1.1.0",
 			StorageType:             "redis",
 			RateLimitAlgorithm:      "sliding_window",
 			FailOpen:                true,
@@ -183,7 +187,7 @@ func TestPlaygroundHandler_Handle(t *testing.T) {
 
 		require.Equal(t, http.StatusOK, rec.Code)
 		assert.Contains(t, rec.Header().Get("Content-Type"), "application/json")
-		assert.Equal(t, "no-store, no-cache, must-revalidate", rec.Header().Get("Cache-Control"))
+		assert.Equal(t, noStoreCacheControl, rec.Header().Get("Cache-Control"))
 		var got PlaygroundConfig
 		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
 		assert.Equal(t, cfg, got)
