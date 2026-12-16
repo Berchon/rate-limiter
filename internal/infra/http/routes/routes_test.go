@@ -108,7 +108,7 @@ func TestRegisterRoutes(t *testing.T) {
 
 				router.ServeHTTP(rec, req)
 
-				assert.Equal(t, tc.expectedStatus, rec.Code)
+				require.Equal(t, tc.expectedStatus, rec.Code)
 				var payload map[string]string
 				require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &payload))
 				assert.Equal(t, tc.expectedValue, payload[tc.expectedField])

@@ -280,14 +280,20 @@ func TestRuntimeConfig_Update(t *testing.T) {
 
 func TestRateLimiterUseCase_WithSource_AppliesUpdatesImmediately(t *testing.T) {
 	ctx := context.Background()
-	store := newFakeRuntimeStore()
-
-	rc, err := usecase.NewRuntimeConfig(validSettings(), store, newQuietLogger())
-	require.NoError(t, err)
-	uc := usecase.NewRateLimiterUseCaseWithSource(store, rc, newQuietLogger())
 	now := time.Now()
 
+	newSubject := func(t *testing.T) (*fakeRuntimeStore, *usecase.RuntimeConfig, usecase.RateLimiterUseCase) {
+		t.Helper()
+		store := newFakeRuntimeStore()
+		rc, err := usecase.NewRuntimeConfig(validSettings(), store, newQuietLogger())
+		require.NoError(t, err)
+		uc := usecase.NewRateLimiterUseCaseWithSource(store, rc, newQuietLogger())
+		return store, rc, uc
+	}
+
 	t.Run("IP limits follow the live settings", func(t *testing.T) {
+		store, rc, uc := newSubject(t)
+
 		dec, err := uc.AllowRequest(ctx, "192.0.2.1", "", now)
 		require.NoError(t, err)
 		assert.Equal(t, 2, dec.Limit)
@@ -306,6 +312,8 @@ func TestRateLimiterUseCase_WithSource_AppliesUpdatesImmediately(t *testing.T) {
 	})
 
 	t.Run("token limiting toggle follows the live settings", func(t *testing.T) {
+		_, rc, uc := newSubject(t)
+
 		tok, err := uc.CreateToken(ctx, 10, 77, 30, 60)
 		require.NoError(t, err)
 
@@ -324,6 +332,8 @@ func TestRateLimiterUseCase_WithSource_AppliesUpdatesImmediately(t *testing.T) {
 	})
 
 	t.Run("default token TTL follows the live settings", func(t *testing.T) {
+		_, rc, uc := newSubject(t)
+
 		next := validSettings()
 		next.DefaultTokenTTL = 123
 		require.NoError(t, rc.Update(next))
@@ -334,6 +344,8 @@ func TestRateLimiterUseCase_WithSource_AppliesUpdatesImmediately(t *testing.T) {
 	})
 
 	t.Run("algorithm switch updates the underlying store switcher", func(t *testing.T) {
+		store, rc, _ := newSubject(t)
+
 		next := validSettings()
 		next.Algorithm = service.AlgorithmSlidingWindow
 		require.NoError(t, rc.Update(next))

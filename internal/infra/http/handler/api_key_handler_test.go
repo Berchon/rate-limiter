@@ -105,11 +105,9 @@ func TestCreateAPIKeyHandler_Handle(t *testing.T) {
 
 		h.Handle(rec, req)
 
-		assert.Equal(t, http.StatusBadRequest, rec.Code)
+		require.Equal(t, http.StatusBadRequest, rec.Code)
 		assert.Equal(t, "application/json", rec.Header().Get("Content-Type"))
-		var resp errorResponse
-		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
-		assert.Equal(t, "invalid request body", resp.Error)
+		assert.Equal(t, "invalid request body", decodeErrorMessage(t, rec))
 	})
 
 	t.Run("returns 413 when request body exceeds max size limit", func(t *testing.T) {
@@ -122,11 +120,9 @@ func TestCreateAPIKeyHandler_Handle(t *testing.T) {
 
 		h.Handle(rec, req)
 
-		assert.Equal(t, http.StatusRequestEntityTooLarge, rec.Code)
+		require.Equal(t, http.StatusRequestEntityTooLarge, rec.Code)
 		assert.Equal(t, "application/json", rec.Header().Get("Content-Type"))
-		var resp errorResponse
-		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
-		assert.Equal(t, "request body too large", resp.Error)
+		assert.Equal(t, "request body too large", decodeErrorMessage(t, rec))
 	})
 
 	t.Run("returns 400 with application/json on invalid rate-limit parameters", func(t *testing.T) {
@@ -143,11 +139,9 @@ func TestCreateAPIKeyHandler_Handle(t *testing.T) {
 
 			h.Handle(rec, req)
 
-			assert.Equal(t, http.StatusBadRequest, rec.Code, "body=%s", body)
+			require.Equal(t, http.StatusBadRequest, rec.Code, "body=%s", body)
 			assert.Equal(t, "application/json", rec.Header().Get("Content-Type"))
-			var resp errorResponse
-			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
-			assert.Equal(t, "invalid parameters", resp.Error)
+			assert.Equal(t, "invalid parameters", decodeErrorMessage(t, rec))
 		}
 	})
 
@@ -168,11 +162,9 @@ func TestCreateAPIKeyHandler_Handle(t *testing.T) {
 
 		h.Handle(rec, req)
 
-		assert.Equal(t, http.StatusInternalServerError, rec.Code)
+		require.Equal(t, http.StatusInternalServerError, rec.Code)
 		assert.Equal(t, "application/json", rec.Header().Get("Content-Type"))
-		var resp errorResponse
-		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
-		assert.Equal(t, "failed to create token", resp.Error)
+		assert.Equal(t, "failed to create token", decodeErrorMessage(t, rec))
 		assert.Contains(t, logBuf.String(), "failed to create api token")
 	})
 
@@ -205,11 +197,9 @@ func TestCreateAPIKeyHandler_Handle(t *testing.T) {
 
 		h.Handle(rec, req)
 
-		assert.Equal(t, http.StatusInternalServerError, rec.Code)
+		require.Equal(t, http.StatusInternalServerError, rec.Code)
 		assert.Equal(t, "application/json", rec.Header().Get("Content-Type"))
-		var resp errorResponse
-		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
-		assert.Equal(t, "failed to create token", resp.Error)
+		assert.Equal(t, "failed to create token", decodeErrorMessage(t, rec))
 	})
 }
 

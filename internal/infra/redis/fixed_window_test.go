@@ -19,7 +19,7 @@ func TestStore_FixedWindow_AddRequest(t *testing.T) {
 		key := *entity.NewLimiterKey("ip", "192.168.1.10")
 
 		for i := 1; i <= 3; i++ {
-			res, err := store.AddRequest(ctx, key, time.Now().UnixMilli(), 3, 5, 10)
+			res, err := store.AddRequest(ctx, key, 0, 3, 5, 10)
 			require.NoError(t, err)
 			assert.True(t, res.Allowed)
 			assert.Equal(t, 3-i, res.Remaining)
@@ -30,7 +30,7 @@ func TestStore_FixedWindow_AddRequest(t *testing.T) {
 
 		mr.FastForward(6 * time.Second)
 
-		res, err := store.AddRequest(ctx, key, time.Now().UnixMilli(), 3, 5, 10)
+		res, err := store.AddRequest(ctx, key, 0, 3, 5, 10)
 		require.NoError(t, err)
 		assert.True(t, res.Allowed)
 		assert.Equal(t, 2, res.Remaining)

@@ -14,8 +14,46 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+var allConfigEnvKeys = []string{
+	"PORT",
+	"STORAGE_TYPE",
+	"RATE_LIMIT_ALGORITHM",
+	"REDIS_URL",
+	"RATE_BY_IP_TIME_WINDOW",
+	"RATE_BY_IP_MAX_REQUESTS",
+	"RATE_BY_IP_BLOCKED_DURATION",
+	"ENABLE_TOKEN_LIMITING",
+	"DEFAULT_TOKEN_TTL",
+	"FAIL_OPEN",
+	"TRUST_PROXY",
+	"HTTP_READ_HEADER_TIMEOUT",
+	"HTTP_READ_TIMEOUT",
+	"HTTP_WRITE_TIMEOUT",
+	"HTTP_IDLE_TIMEOUT",
+}
+
+// unsetEnvForTest clears each environment variable for the duration of the test and restores
+// its original presence/value in t.Cleanup so host shell variables cannot leak into config tests.
+func unsetEnvForTest(t *testing.T, keys ...string) {
+	t.Helper()
+
+	for _, key := range keys {
+		orig, had := os.LookupEnv(key)
+		require.NoError(t, os.Unsetenv(key))
+		t.Cleanup(func() {
+			if had {
+				_ = os.Setenv(key, orig)
+				return
+			}
+			_ = os.Unsetenv(key)
+		})
+	}
+}
+
 func TestLoadConfig_DefaultsAndOverrides(t *testing.T) {
 	t.Run("loads defaults when environment variables are not set", func(t *testing.T) {
+		unsetEnvForTest(t, allConfigEnvKeys...)
+
 		var buf bytes.Buffer
 		logger := slog.New(slog.NewTextHandler(&buf, nil))
 
@@ -105,6 +143,8 @@ func TestLoadConfig_DefaultsAndOverrides(t *testing.T) {
 	})
 
 	t.Run("loads from .env file and gives precedence to OS environment variables", func(t *testing.T) {
+		unsetEnvForTest(t, allConfigEnvKeys...)
+
 		tmpDir := t.TempDir()
 		t.Chdir(tmpDir)
 
@@ -115,10 +155,6 @@ func TestLoadConfig_DefaultsAndOverrides(t *testing.T) {
 		t.Setenv("PORT", "10000")
 		t.Setenv("RATE_LIMIT_ALGORITHM", "sliding_window")
 		t.Setenv("FAIL_OPEN", "true")
-		t.Cleanup(func() {
-			_ = os.Unsetenv("STORAGE_TYPE")
-			_ = os.Unsetenv("RATE_BY_IP_MAX_REQUESTS")
-		})
 
 		var buf bytes.Buffer
 		logger := slog.New(slog.NewTextHandler(&buf, nil))
@@ -173,6 +209,8 @@ func TestLoadConfig_DefaultsAndOverrides(t *testing.T) {
 
 	t.Run("LoadConfigWithLogger preserves defaults on empty env vars and rejects whitespace-only overrides", func(t *testing.T) {
 		t.Run("empty env vars fall back to defaults", func(t *testing.T) {
+			unsetEnvForTest(t, allConfigEnvKeys...)
+
 			t.Setenv("PORT", "")
 			t.Setenv("REDIS_URL", "")
 			t.Setenv("RATE_BY_IP_MAX_REQUESTS", "")

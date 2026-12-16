@@ -35,7 +35,7 @@ func TestGetHealthHandler_Handle(t *testing.T) {
 
 			h.Handle(rec, req)
 
-			assert.Equal(t, http.StatusOK, rec.Code)
+			require.Equal(t, http.StatusOK, rec.Code)
 			assert.Equal(t, "application/json", rec.Header().Get("Content-Type"))
 
 			var resp statusResponse
@@ -62,7 +62,7 @@ func TestGetPingHandler_Handle(t *testing.T) {
 
 			h.Handle(rec, req)
 
-			assert.Equal(t, http.StatusOK, rec.Code)
+			require.Equal(t, http.StatusOK, rec.Code)
 			assert.Equal(t, "application/json", rec.Header().Get("Content-Type"))
 
 			var resp statusResponse
@@ -116,10 +116,8 @@ func TestResponseHandler_WriteDecodeError(t *testing.T) {
 
 			rh.writeDecodeError(rec, req, tc.err)
 
-			assert.Equal(t, tc.wantStatus, rec.Code)
-			var payload errorResponse
-			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &payload))
-			assert.Equal(t, tc.wantError, payload.Error)
+			require.Equal(t, tc.wantStatus, rec.Code)
+			assert.Equal(t, tc.wantError, decodeErrorMessage(t, rec))
 		})
 	}
 }

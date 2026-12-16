@@ -7,19 +7,13 @@ import (
 
 	"github.com/Berchon/rate-limiter/internal/business/entity"
 	"github.com/Berchon/rate-limiter/internal/business/service"
-	"github.com/alicebob/miniredis/v2"
-	goredis "github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 func TestStore_SetAlgorithm(t *testing.T) {
-	mr := miniredis.RunT(t)
-	client := goredis.NewClient(&goredis.Options{Addr: mr.Addr()})
-	t.Cleanup(func() { _ = client.Close() })
-
 	t.Run("switches between algorithms and rejects unsupported ones", func(t *testing.T) {
-		store := NewStore(client)
+		_, _, store := newTestStore(t)
 		assert.IsType(t, fixedWindowStrategy{}, store.activeStrategy())
 
 		require.NoError(t, store.SetAlgorithm(service.AlgorithmSlidingWindow))
@@ -34,7 +28,7 @@ func TestStore_SetAlgorithm(t *testing.T) {
 	})
 
 	t.Run("new algorithm applies to the next request", func(t *testing.T) {
-		store := NewStore(client)
+		mr, _, store := newTestStore(t)
 		key := *entity.NewLimiterKey("ip", "198.51.100.7")
 		ctx := context.Background()
 
@@ -47,7 +41,7 @@ func TestStore_SetAlgorithm(t *testing.T) {
 	})
 
 	t.Run("is safe under concurrent switching and requests", func(t *testing.T) {
-		store := NewStore(client)
+		_, _, store := newTestStore(t)
 		ctx := context.Background()
 		var wg sync.WaitGroup
 

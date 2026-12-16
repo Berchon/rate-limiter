@@ -281,23 +281,26 @@ func TestApp_Run(t *testing.T) {
 	t.Run("prefers already-buffered server exit error over shutdownCtx timeout", func(t *testing.T) {
 		startedCh := make(chan struct{})
 		stopEnteredCh := make(chan struct{})
+		startReturningCh := make(chan struct{})
 		serveErr := errors.New("real serve error")
 
 		srv := &fakeServer{
 			startFn: func() error {
 				close(startedCh)
 				<-stopEnteredCh
+				close(startReturningCh)
 				return serveErr
 			},
 			stopFn: func(ctx context.Context) error {
 				close(stopEnteredCh)
+				<-startReturningCh
 				<-ctx.Done()
 				return ctx.Err()
 			},
 		}
 		closer := &fakeCloser{}
 		application := NewAppWithComponents(&config.Config{Port: "8080"}, srv, closer, newDiscardLogger()).(*app)
-		application.shutdownTimeout = 30 * time.Millisecond
+		application.shutdownTimeout = 50 * time.Millisecond
 
 		ctx, cancel := context.WithCancel(context.Background())
 		errCh := make(chan error, 1)
@@ -308,10 +311,14 @@ func TestApp_Run(t *testing.T) {
 		<-startedCh
 		cancel()
 
-		err := <-errCh
-		require.ErrorIs(t, err, serveErr)
-		require.ErrorIs(t, err, context.DeadlineExceeded)
-		assert.NotContains(t, err.Error(), "waiting for http server exit")
+		select {
+		case err := <-errCh:
+			require.ErrorIs(t, err, serveErr)
+			require.ErrorIs(t, err, context.DeadlineExceeded)
+			assert.NotContains(t, err.Error(), "waiting for http server exit")
+		case <-time.After(2 * time.Second):
+			t.Fatal("Run did not return after shutdown")
+		}
 	})
 
 	t.Run("joins early server exit error with closer error", func(t *testing.T) {

@@ -123,23 +123,29 @@ func TestRateLimiterUseCase_RedisOrphanBlockedKeyRecovery(t *testing.T) {
 		service.AlgorithmSlidingWindow,
 	}
 
+	newRedisUseCase := func(t *testing.T, alg service.Algorithm, blockedDuration int) (*miniredis.Miniredis, usecase.RateLimiterUseCase) {
+		t.Helper()
+		mr := miniredis.RunT(t)
+		client := goredis.NewClient(&goredis.Options{Addr: mr.Addr()})
+		t.Cleanup(func() { _ = client.Close() })
+
+		store, err := redisstore.NewStoreWithAlgorithm(client, alg)
+		require.NoError(t, err)
+
+		uc := usecase.NewRateLimiterUseCase(store, usecase.RateLimiterConfig{
+			IPMaxRequests:       3,
+			IPTimeWindowSec:     10,
+			IPBlockedDuration:   blockedDuration,
+			EnableTokenLimiting: true,
+			DefaultTokenTTL:     60,
+		}, newQuietLogger())
+		return mr, uc
+	}
+
 	for _, alg := range algorithms {
 		t.Run(string(alg), func(t *testing.T) {
 			t.Run("heals orphan blocked key TTL when blockedDuration is positive and unblocks after expiry", func(t *testing.T) {
-				mr := miniredis.RunT(t)
-				client := goredis.NewClient(&goredis.Options{Addr: mr.Addr()})
-				t.Cleanup(func() { _ = client.Close() })
-
-				store, err := redisstore.NewStoreWithAlgorithm(client, alg)
-				require.NoError(t, err)
-
-				uc := usecase.NewRateLimiterUseCase(store, usecase.RateLimiterConfig{
-					IPMaxRequests:       3,
-					IPTimeWindowSec:     10,
-					IPBlockedDuration:   8,
-					EnableTokenLimiting: true,
-					DefaultTokenTTL:     60,
-				}, newQuietLogger())
+				mr, uc := newRedisUseCase(t, alg, 8)
 
 				require.NoError(t, mr.Set("ip:198.51.100.1:blocked", "1"))
 				require.Equal(t, time.Duration(0), mr.TTL("ip:198.51.100.1:blocked"))
@@ -159,20 +165,7 @@ func TestRateLimiterUseCase_RedisOrphanBlockedKeyRecovery(t *testing.T) {
 			})
 
 			t.Run("removes stale orphan blocked key when blockedDuration is zero", func(t *testing.T) {
-				mr := miniredis.RunT(t)
-				client := goredis.NewClient(&goredis.Options{Addr: mr.Addr()})
-				t.Cleanup(func() { _ = client.Close() })
-
-				store, err := redisstore.NewStoreWithAlgorithm(client, alg)
-				require.NoError(t, err)
-
-				uc := usecase.NewRateLimiterUseCase(store, usecase.RateLimiterConfig{
-					IPMaxRequests:       3,
-					IPTimeWindowSec:     10,
-					IPBlockedDuration:   0,
-					EnableTokenLimiting: true,
-					DefaultTokenTTL:     60,
-				}, newQuietLogger())
+				mr, uc := newRedisUseCase(t, alg, 0)
 
 				require.NoError(t, mr.Set("ip:198.51.100.2:blocked", "1"))
 

@@ -19,18 +19,7 @@ import (
 
 func newSlidingTestStore(t *testing.T) (*miniredis.Miniredis, *goredis.Client, *Store) {
 	t.Helper()
-
-	mr := miniredis.RunT(t)
-	client := goredis.NewClient(&goredis.Options{
-		Addr: mr.Addr(),
-	})
-	t.Cleanup(func() {
-		_ = client.Close()
-	})
-
-	store, err := NewStoreWithAlgorithm(client, service.AlgorithmSlidingWindow)
-	require.NoError(t, err)
-	return mr, client, store
+	return newTestStoreWithAlgorithm(t, service.AlgorithmSlidingWindow)
 }
 
 func TestStore_SlidingWindow_AddRequest(t *testing.T) {
@@ -295,7 +284,7 @@ func TestStore_SlidingWindow_AddRequest(t *testing.T) {
 
 		members, err := mr.ZMembers(logKey(key))
 		require.NoError(t, err)
-		assert.Len(t, members, 2)
+		require.Len(t, members, 2)
 		assert.NotEqual(t, members[0], members[1])
 	})
 
