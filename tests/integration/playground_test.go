@@ -247,7 +247,7 @@ func TestPlaygroundEndpoints(t *testing.T) {
 
 		opts := defaultEnvOptions(config.StorageTypeRedis, config.AlgorithmSlidingWindow)
 		cfg := loadConfigWithOptions(t, "redis://admin:s3cr3t-redis-pass@"+mr.Addr()+"/0", opts)
-		env := buildEnv(t, cfg, mr, mr.FastForward)
+		env := buildEnv(t, cfg, mr)
 
 		rec := env.do(t, http.MethodGet, "/playground/config", "198.51.100.100", "", nil)
 		require.Equal(t, http.StatusOK, rec.Code)
@@ -259,8 +259,8 @@ func TestPlaygroundEndpoints(t *testing.T) {
 
 		var payload map[string]any
 		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &payload))
-		assert.Equal(t, "redis", payload["storage_type"])
-		assert.Equal(t, "sliding_window", payload["rate_limit_algorithm"])
+		assert.Equal(t, config.StorageTypeRedis, payload["storage_type"])
+		assert.Equal(t, config.AlgorithmSlidingWindow, payload["rate_limit_algorithm"])
 		_, hasRedisURL := payload["redis_url"]
 		assert.False(t, hasRedisURL)
 	})
@@ -287,14 +287,14 @@ func TestPlaygroundEndpoints(t *testing.T) {
 			require.Equal(t, http.StatusOK, rec.Code)
 		}
 
-		firstProtected := env.do(t, http.MethodGet, "/protected", clientIP, "", nil)
+		firstProtected := env.get(t, clientIP, "")
 		require.Equal(t, http.StatusOK, firstProtected.Code)
 		assert.Equal(t, strconv.Itoa(opts.ipMaxRequests-1), firstProtected.Header().Get("X-RateLimit-Remaining"))
 
-		secondProtected := env.do(t, http.MethodGet, "/protected", clientIP, "", nil)
+		secondProtected := env.get(t, clientIP, "")
 		require.Equal(t, http.StatusOK, secondProtected.Code)
 
-		blockedProtected := env.do(t, http.MethodGet, "/protected", clientIP, "", nil)
+		blockedProtected := env.get(t, clientIP, "")
 		require.Equal(t, http.StatusTooManyRequests, blockedProtected.Code)
 
 		for _, p := range playgroundPaths {
@@ -310,8 +310,8 @@ func TestPlaygroundEndpoints(t *testing.T) {
 		env := setupEnv(t, opts)
 		clientIP := "198.51.100.102"
 
-		require.Equal(t, http.StatusOK, env.do(t, http.MethodGet, "/protected", clientIP, "", nil).Code)
-		require.Equal(t, http.StatusTooManyRequests, env.do(t, http.MethodGet, "/protected", clientIP, "", nil).Code)
+		require.Equal(t, http.StatusOK, env.get(t, clientIP, "").Code)
+		require.Equal(t, http.StatusTooManyRequests, env.get(t, clientIP, "").Code)
 
 		createRec := env.do(t, http.MethodPost, "/api-key", clientIP, "", handler.CreateAPIKeyRequest{
 			TimeWindow:      5,
@@ -325,26 +325,26 @@ func TestPlaygroundEndpoints(t *testing.T) {
 		require.NoError(t, json.Unmarshal(createRec.Body.Bytes(), &tokenResp))
 		require.NotEmpty(t, tokenResp.Token)
 
-		req1 := env.do(t, http.MethodGet, "/protected", clientIP, tokenResp.Token, nil)
+		req1 := env.get(t, clientIP, tokenResp.Token)
 		require.Equal(t, http.StatusOK, req1.Code)
 		assert.Equal(t, "2", req1.Header().Get("X-RateLimit-Limit"))
 		assert.Equal(t, "1", req1.Header().Get("X-RateLimit-Remaining"))
 
-		req2 := env.do(t, http.MethodGet, "/protected", clientIP, tokenResp.Token, nil)
+		req2 := env.get(t, clientIP, tokenResp.Token)
 		require.Equal(t, http.StatusOK, req2.Code)
 		assert.Equal(t, "0", req2.Header().Get("X-RateLimit-Remaining"))
 
-		req3 := env.do(t, http.MethodGet, "/protected", clientIP, tokenResp.Token, nil)
+		req3 := env.get(t, clientIP, tokenResp.Token)
 		require.Equal(t, http.StatusTooManyRequests, req3.Code)
 		assert.NotEmpty(t, req3.Header().Get("Retry-After"))
 
 		env.advance(expiryMargin(4))
 
-		recovered := env.do(t, http.MethodGet, "/protected", clientIP, tokenResp.Token, nil)
+		recovered := env.get(t, clientIP, tokenResp.Token)
 		assert.Equal(t, http.StatusOK, recovered.Code)
 		assert.Equal(t, "2", recovered.Header().Get("X-RateLimit-Limit"))
 
-		stillBlockedIP := env.do(t, http.MethodGet, "/protected", clientIP, "", nil)
+		stillBlockedIP := env.get(t, clientIP, "")
 		assert.Equal(t, http.StatusTooManyRequests, stillBlockedIP.Code)
 	})
 }

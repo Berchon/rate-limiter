@@ -3,6 +3,7 @@ package integration
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -14,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Berchon/rate-limiter/internal/infra/app"
 	"github.com/Berchon/rate-limiter/internal/infra/config"
 	"github.com/Berchon/rate-limiter/internal/infra/di"
 	"github.com/Berchon/rate-limiter/internal/infra/http/routes"
@@ -32,11 +34,31 @@ const (
 	serviceUnavailableMessage = "service temporarily unavailable"
 )
 
-// expiryMargin returns how far to advance time so that a TTL of ttlSec seconds has expired.
-// Redis TTLs are fast-forwarded instantly; the in-memory store uses the real clock, so a small
-// safety margin (200ms) keeps real-clock assertions deterministic.
+// fakeClock provides a concurrency-safe deterministic clock for integration tests.
+type fakeClock struct {
+	mu      sync.Mutex
+	current time.Time
+}
+
+func newFakeClock() *fakeClock {
+	return &fakeClock{current: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
+}
+
+func (c *fakeClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.current
+}
+
+func (c *fakeClock) Advance(d time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.current = c.current.Add(d)
+}
+
+// expiryMargin returns how far to advance the deterministic test clock so that a TTL of ttlSec seconds has expired.
 func expiryMargin(ttlSec int) time.Duration {
-	return time.Duration(ttlSec)*time.Second + 200*time.Millisecond
+	return time.Duration(ttlSec)*time.Second + 10*time.Millisecond
 }
 
 func discardLogger() *slog.Logger {
@@ -64,6 +86,36 @@ func waitForServer(t *testing.T, url string) {
 		_ = resp.Body.Close()
 		return resp.StatusCode == http.StatusOK
 	}, 5*time.Second, 25*time.Millisecond, "server did not become ready")
+}
+
+// startApp runs application in a background goroutine, waits for /health readiness,
+// and returns the base URL plus an idempotent stop function also registered with t.Cleanup
+// so server goroutines never leak on mid-test failures.
+func startApp(t *testing.T, application app.App, port string) (string, func()) {
+	t.Helper()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- application.Run(ctx) }()
+
+	var once sync.Once
+	stop := func() {
+		once.Do(func() {
+			cancel()
+			select {
+			case err := <-done:
+				assert.NoError(t, err)
+			case <-time.After(10 * time.Second):
+				t.Errorf("application did not shut down gracefully")
+			}
+		})
+	}
+	t.Cleanup(stop)
+
+	base := "http://127.0.0.1:" + port
+	waitForServer(t, base+"/health")
+
+	return base, stop
 }
 
 // matrixCase pairs a storage backend with a rate-limiting algorithm.
@@ -161,12 +213,20 @@ func loadConfigWithOptions(t *testing.T, redisURL string, opts envOptions) *conf
 	return cfg
 }
 
-func buildEnv(t *testing.T, cfg *config.Config, mr *miniredis.Miniredis, advance func(time.Duration)) *testEnv {
+func buildEnv(t *testing.T, cfg *config.Config, mr *miniredis.Miniredis) *testEnv {
 	t.Helper()
 
-	deps, err := di.BuildDependencies(cfg, discardLogger())
+	clock := newFakeClock()
+	deps, err := di.BuildDependencies(cfg, discardLogger(), di.WithClock(clock.Now))
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, deps.Close()) })
+
+	advance := func(d time.Duration) {
+		clock.Advance(d)
+		if mr != nil {
+			mr.FastForward(d)
+		}
+	}
 
 	return &testEnv{
 		router:  routes.RegisterRoutes(nil, deps.HTTPHandlers()),
@@ -181,11 +241,11 @@ func setupEnv(t *testing.T, opts envOptions) *testEnv {
 	if opts.storageType == config.StorageTypeRedis {
 		mr := miniredis.RunT(t)
 		cfg := loadConfigWithOptions(t, "redis://"+mr.Addr()+"/0", opts)
-		return buildEnv(t, cfg, mr, mr.FastForward)
+		return buildEnv(t, cfg, mr)
 	}
 
 	cfg := loadConfigWithOptions(t, "", opts)
-	return buildEnv(t, cfg, nil, time.Sleep)
+	return buildEnv(t, cfg, nil)
 }
 
 func (e *testEnv) do(t *testing.T, method, path, ip, apiKey string, body any) *httptest.ResponseRecorder {

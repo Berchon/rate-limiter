@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
-	"net/http/httptest"
 	"strconv"
 	"testing"
 	"time"
@@ -34,12 +33,7 @@ func TestApplicationLifecycle(t *testing.T) {
 			application, err := app.NewAppWithLogger(discardLogger())
 			require.NoError(t, err)
 
-			ctx, cancel := context.WithCancel(context.Background())
-			done := make(chan error, 1)
-			go func() { done <- application.Run(ctx) }()
-
-			base := "http://127.0.0.1:" + port
-			waitForServer(t, base+"/health")
+			base, stop := startApp(t, application, port)
 
 			for range ipMaxRequests {
 				resp, err := http.Get(base + "/protected")
@@ -53,14 +47,7 @@ func TestApplicationLifecycle(t *testing.T) {
 			_ = resp.Body.Close()
 			assert.Equal(t, http.StatusTooManyRequests, resp.StatusCode)
 
-			cancel()
-
-			select {
-			case err := <-done:
-				assert.NoError(t, err)
-			case <-time.After(10 * time.Second):
-				t.Fatal("application did not shut down gracefully")
-			}
+			stop()
 
 			client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
 			_, err = client.Get(base + "/health")
@@ -130,9 +117,7 @@ func TestHealthEndpointsAndUnknownRoutes(t *testing.T) {
 				rr := env.do(t, http.MethodGet, "/does-not-exist", "192.0.2.60", "", nil)
 				assert.Equal(t, http.StatusNotFound, rr.Code)
 
-				rr = httptest.NewRecorder()
-				req := httptest.NewRequest(http.MethodDelete, "/api-key", nil)
-				env.router.ServeHTTP(rr, req)
+				rr = env.do(t, http.MethodDelete, "/api-key", "192.0.2.60", "", nil)
 				assert.Equal(t, http.StatusMethodNotAllowed, rr.Code)
 			})
 		})
@@ -196,17 +181,6 @@ func TestNewAppDefaultLogger(t *testing.T) {
 	application, err := app.NewApp()
 	require.NoError(t, err)
 
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
-	go func() { done <- application.Run(ctx) }()
-
-	waitForServer(t, "http://127.0.0.1:"+port+"/health")
-	cancel()
-
-	select {
-	case err := <-done:
-		assert.NoError(t, err)
-	case <-time.After(10 * time.Second):
-		t.Fatal("application did not shut down gracefully")
-	}
+	_, stop := startApp(t, application, port)
+	stop()
 }

@@ -1,6 +1,7 @@
 package integration
 
 import (
+	"bytes"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -99,9 +100,8 @@ func TestRuntimeConfigUpdates(t *testing.T) {
 
 				var putPayload map[string]any
 				require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &putPayload))
-				assert.Equal(t, putPayload, env.runtimeConfig(t))
-
 				got := env.runtimeConfig(t)
+				assert.Equal(t, putPayload, got)
 				assert.Equal(t, mc.storageType, got["storage_type"], "storage backend is read-only")
 				assert.Equal(t, config.AlgorithmSlidingWindow, got["rate_limit_algorithm"])
 				assert.Equal(t, true, got["fail_open"])
@@ -176,24 +176,47 @@ func TestRuntimeConfigUpdates(t *testing.T) {
 				env := setupEnv(t, defaultEnvOptions(mc.storageType, mc.algorithm))
 				algorithms := allAlgorithms()
 
+				const iterations = 20
+				putCodes := make(chan int, iterations)
+				getCodes := make(chan int, iterations)
+
 				var wg sync.WaitGroup
-				for i := range 20 {
+				for i := range iterations {
+					payload, err := json.Marshal(runtimeBody(map[string]any{
+						"rate_limit_algorithm":    algorithms[i%len(algorithms)],
+						"rate_by_ip_max_requests": 5 + i,
+					}))
+					require.NoError(t, err)
+
 					wg.Add(2)
 					go func() {
 						defer wg.Done()
-						rec := env.putRuntimeConfig(t, runtimeBody(map[string]any{
-							"rate_limit_algorithm":    algorithms[i%len(algorithms)],
-							"rate_by_ip_max_requests": 5 + i,
-						}))
-						assert.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+						req := httptest.NewRequest(http.MethodPut, runtimeConfigPath, bytes.NewReader(payload))
+						req.RemoteAddr = "198.51.100.200:12345"
+						req.Header.Set("Content-Type", "application/json")
+						rec := httptest.NewRecorder()
+						env.router.ServeHTTP(rec, req)
+						putCodes <- rec.Code
 					}()
 					go func() {
 						defer wg.Done()
-						code := env.get(t, "192.0.2.50", "").Code
-						assert.Contains(t, []int{http.StatusOK, http.StatusTooManyRequests}, code)
+						req := httptest.NewRequest(http.MethodGet, "/protected", nil)
+						req.RemoteAddr = "192.0.2.50:12345"
+						rec := httptest.NewRecorder()
+						env.router.ServeHTTP(rec, req)
+						getCodes <- rec.Code
 					}()
 				}
 				wg.Wait()
+				close(putCodes)
+				close(getCodes)
+
+				for code := range putCodes {
+					assert.Equal(t, http.StatusOK, code)
+				}
+				for code := range getCodes {
+					assert.Contains(t, []int{http.StatusOK, http.StatusTooManyRequests}, code)
+				}
 			})
 		})
 	}
@@ -219,12 +242,12 @@ func TestRuntimeAlgorithmSwitchChangesWindowSemantics(t *testing.T) {
 			require.Equal(t, http.StatusOK, rr.Code)
 			assert.Equal(t, "1", rr.Header().Get("X-RateLimit-Remaining"))
 
-			time.Sleep(1100 * time.Millisecond)
+			env.advance(1100 * time.Millisecond)
 			rr = env.get(t, ip, "")
 			require.Equal(t, http.StatusOK, rr.Code)
 			assert.Equal(t, "0", rr.Header().Get("X-RateLimit-Remaining"))
 
-			time.Sleep(1100 * time.Millisecond)
+			env.advance(1100 * time.Millisecond)
 			rr = env.get(t, ip, "")
 			require.Equal(t, http.StatusOK, rr.Code, "oldest entry slid out of the rolling window")
 			assert.Equal(t, "0", rr.Header().Get("X-RateLimit-Remaining"))

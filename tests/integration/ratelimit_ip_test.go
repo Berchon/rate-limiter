@@ -6,9 +6,23 @@ import (
 	"strconv"
 	"testing"
 
+	"github.com/Berchon/rate-limiter/internal/infra/config"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func getProtectedFrom(t *testing.T, env *testEnv, remoteAddr, xff string) *httptest.ResponseRecorder {
+	t.Helper()
+
+	req := httptest.NewRequest(http.MethodGet, "/protected", nil)
+	req.RemoteAddr = remoteAddr
+	if xff != "" {
+		req.Header.Set("X-Forwarded-For", xff)
+	}
+	rr := httptest.NewRecorder()
+	env.router.ServeHTTP(rr, req)
+	return rr
+}
 
 func TestRateLimitByIP(t *testing.T) {
 	for _, mc := range strategyMatrix() {
@@ -38,20 +52,11 @@ func TestRateLimitByIP(t *testing.T) {
 				env := setupEnv(t, defaultEnvOptions(mc.storageType, mc.algorithm))
 
 				for range ipMaxRequests {
-					req := httptest.NewRequest(http.MethodGet, "/protected", nil)
-					req.RemoteAddr = "10.1.1.1:1000"
-					req.Header.Set("X-Forwarded-For", " 198.51.100.7 , 10.1.1.1 ")
-					rr := httptest.NewRecorder()
-					env.router.ServeHTTP(rr, req)
+					rr := getProtectedFrom(t, env, "10.1.1.1:1000", " 198.51.100.7 , 10.1.1.1 ")
 					require.Equal(t, http.StatusOK, rr.Code)
 				}
 
-				req := httptest.NewRequest(http.MethodGet, "/protected", nil)
-				req.RemoteAddr = "10.1.1.1:1000"
-				req.Header.Set("X-Forwarded-For", "198.51.100.7, 10.1.1.1")
-				rr := httptest.NewRecorder()
-				env.router.ServeHTTP(rr, req)
-				assertRateLimited(t, rr)
+				assertRateLimited(t, getProtectedFrom(t, env, "10.1.1.1:1000", "198.51.100.7, 10.1.1.1"))
 
 				assert.Equal(t, http.StatusOK, env.get(t, "10.1.1.1", "").Code)
 			})
@@ -63,20 +68,11 @@ func TestRateLimitByIP(t *testing.T) {
 				env := setupEnv(t, opts)
 
 				for i := range ipMaxRequests {
-					req := httptest.NewRequest(http.MethodGet, "/protected", nil)
-					req.RemoteAddr = "203.0.113.42:5000"
-					req.Header.Set("X-Forwarded-For", "198.51.100."+strconv.Itoa(i+1))
-					rr := httptest.NewRecorder()
-					env.router.ServeHTTP(rr, req)
+					rr := getProtectedFrom(t, env, "203.0.113.42:5000", "198.51.100."+strconv.Itoa(i+1))
 					require.Equal(t, http.StatusOK, rr.Code)
 				}
 
-				req := httptest.NewRequest(http.MethodGet, "/protected", nil)
-				req.RemoteAddr = "203.0.113.42:5000"
-				req.Header.Set("X-Forwarded-For", "198.51.100.250")
-				rr := httptest.NewRecorder()
-				env.router.ServeHTTP(rr, req)
-				assertRateLimited(t, rr)
+				assertRateLimited(t, getProtectedFrom(t, env, "203.0.113.42:5000", "198.51.100.250"))
 			})
 
 			t.Run("handles IPv6 clients independently", func(t *testing.T) {
@@ -99,22 +95,14 @@ func TestRateLimitByIP(t *testing.T) {
 				env := setupEnv(t, defaultEnvOptions(mc.storageType, mc.algorithm))
 
 				for range ipMaxRequests {
-					req := httptest.NewRequest(http.MethodGet, "/protected", nil)
-					req.RemoteAddr = "198.51.100.88"
-					req.Header.Set("X-Forwarded-For", "not-an-ip, 10.1.1.1")
-					rr := httptest.NewRecorder()
-					env.router.ServeHTTP(rr, req)
+					rr := getProtectedFrom(t, env, "198.51.100.88", "not-an-ip, 10.1.1.1")
 					require.Equal(t, http.StatusOK, rr.Code)
 				}
 
-				req := httptest.NewRequest(http.MethodGet, "/protected", nil)
-				req.RemoteAddr = "198.51.100.88"
-				rr := httptest.NewRecorder()
-				env.router.ServeHTTP(rr, req)
-				assertRateLimited(t, rr)
+				assertRateLimited(t, getProtectedFrom(t, env, "198.51.100.88", ""))
 			})
 
-			if mc.storageType == "redis" {
+			if mc.storageType == config.StorageTypeRedis {
 				t.Run("heals orphan Redis blocked key without TTL instead of locking permanently", func(t *testing.T) {
 					env := setupEnv(t, defaultEnvOptions(mc.storageType, mc.algorithm))
 					require.NoError(t, env.mr.Set("ip:192.0.2.99:blocked", "1"))
